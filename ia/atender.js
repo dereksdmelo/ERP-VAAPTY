@@ -183,6 +183,17 @@ async function atenderFila(env) {
             p_origem: ctx && ctx.conversa && ctx.conversa.anuncio ? "facebook" : (DO_CANAL[canal] || "outro") });
         } catch (e) {}
       }
+      // O CLIENTE CANCELOU (0185, 29/11/2026, o Derek): uns 12 dos 30 "não veio" da semana de 23/11 tinham cancelado
+      // na conversa e ficaram na agenda. O lead perde o horário; lembrete e retomada param pelo status. Cancelar e
+      // encerrar juntos é desistência.
+      const desmarcar = p.desmarcar || (p.encerrar && !p.agendar ? "desistiu" : "");
+      if (enviados.length && desmarcar) {
+        try {
+          const ult = msgs.filter((m) => m && !m.eco && m.texto).slice(-1)[0];
+          await rpc("ia_lead_desmarcar", { p_segredo: SEG, p_conversa: item.conversa_id, p_tipo: desmarcar,
+            p_motivo: String((ult && ult.texto) || "").slice(0, 300) });
+        } catch (e) { console.error("flavia: desmarcar", String((e && e.message) || e).slice(0, 200)); }
+      }
       // ASSUNTO DO ADMINISTRATIVO (0182, 26/11/2026, o Derek): o cliente que já fechou e fala de pagamento, multa,
       // documento… A Flávia passou o número do adm ao cliente; aqui o adm é avisado do caso, pelo mesmo número em que
       // o cliente escreveu, uma vez por conversa a cada 24 h. Falha aqui não desfaz a resposta ao cliente.

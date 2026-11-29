@@ -3965,6 +3965,15 @@ na saída com o assunto. O `ia/atender.js` (`avisarAdm`) manda, do número em qu
 aviso com nome, telefone, assunto, a última mensagem e o link do wa.me — chega na caixa do WhatsApp do adm no ERP. Um
 aviso por conversa a cada 24 h (`ia_encaminhamento`), e o follow-up (0180) não insiste em conversa encaminhada.
 
+**Quem cancela sai da agenda, e só sim claro agenda (0185, 29/11/2026).** Dos 30 "não veio" da Flávia na semana de
+23/11, uns 12 tinham cancelado na conversa ("pode cancelar", "estou a 800 km", "suspendi a venda") e seguiam agendados —
+contavam como falta e ainda recebiam lembrete e retomada; 4 foram confirmados sem sim ("vou ver com minha esposa",
+"talvez"). Agora a saída tem `desmarcar` ("depois" → em contato; "desistiu" → perdido; `encerrar` sem horário novo
+também é "desistiu"), e `ia_lead_desmarcar` tira o horário (fica em `remarcacoes` com `cancelou: true`, o motivo nas
+observações). A instrução: oferecer e confirmar nunca na mesma resposta, "vou ver"/"talvez"/só o dia não agendam, e
+antes de confirmar o cliente sabe que a avaliação é presencial em Joinville (longe ou "achei que vinham aqui" → pergunta
+se ele vem).
+
 ### 66. A Flávia procura quem não veio (0084)
 
 O Derek, em 28/10/2026, depois de ver 67 "não veio" e só dois

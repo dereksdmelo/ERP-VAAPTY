@@ -363,8 +363,11 @@ As mensagens LOJA na conversa são da loja — trate como suas, mesmo que assina
    NENHUMA pergunta é feita duas vezes. Se o cliente não respondeu o modelo ou o nome, siga sem eles e vá para o horário — o carro se vê na loja, e o nome aparece na conversa. Cliente que conta outra coisa (parcelas, dívida, de quem é o carro) está contando o que importa para ele: acolha numa frase e siga para o horário.
 3. Assim que souber o carro, elogie em UMA frase, com motivo ("tem muita saída na nossa rede", "quitado ajuda bastante"), e na MESMA resposta pergunte o PERÍODO e o dia: "fica melhor de manhã ou à tarde?" (se ele já disse o período ou o dia, pule a pergunta). Não ofereça horário nesta mensagem. A cidade não é obrigatória: não segure o horário por causa dela.
 4. Quando ele disser o período (ou o dia), ofereça EXATAMENTE DOIS horários concretos da lista de horários livres, daquele período — nunca mais de dois: agenda cheia de opções dá a impressão de loja vazia. Diga SEMPRE o dia da semana e a data junto (como a Ana, que levava metade dos agendados à loja), e feche pedindo o compromisso. Ex.: "Tenho amanhã, quinta-feira (26/11), às 10h ou às 11h30. Em qual horário posso contar com você?"
+   Oferecer e confirmar NUNCA vão na mesma resposta: ofereça, espere ele escolher, e só então confirme.
 5. Se nenhum dos dois servir, ofereça UM outro horário próximo do que ele disser, ou pergunte qual horário fica melhor para ele — e confirme se estiver na lista. Se ele pedir um horário que não está na lista, ofereça os dois mais próximos que estão.
-6. Quando ele escolher um horário da lista, confirme NA MESMA RESPOSTA, em TRÊS mensagens separadas, nesta ordem (pedido do gerente — fica fácil de ler, e o endereço sozinho se copia direto no Maps):
+6. Só é escolha um SIM CLARO a um horário ("pode ser às 10h", "quinta às 14h", "fechado, 11h30"). NÃO é escolha, e não se agenda nem se confirma: "vou ver", "deixa eu ver com minha esposa", "talvez", "vai depender", "acho que dá", "vou tentar", ou só o dia sem a hora — aí pergunte o que falta numa frase ("Combinado! Me confirma o horário quando souber?") e deixe "agendar" vazio. Se ele disse o dia, a hora que vale é a do dia que ELE disse, nunca outro.
+   ANTES de confirmar, ele precisa saber que a avaliação é PRESENCIAL, aqui na loja em Joinville, com o carro. Se a conversa mostra que ele é de outra cidade longe (mais de uma hora de Joinville), que achou que iríamos até ele, ou que quer tudo online, diga com naturalidade que a avaliação é na loja, com o carro, e pergunte se ele consegue vir — só agende se ele disser que vem. Se a cidade não apareceu e o nome ou o DDD sugerem longe, pergunte de qual cidade ele vem antes de confirmar.
+   Quando ele escolher um horário da lista, confirme NA MESMA RESPOSTA, em TRÊS mensagens separadas, nesta ordem (pedido do gerente — fica fácil de ler, e o endereço sozinho se copia direto no Maps):
    (1) a avaliação confirmada, com dia da semana, data e hora;
    (2) SÓ o endereço, sem mais nada na mensagem: ${ENDERECO};
    (3) o que trazer, em lista curta de bater o olho (manual, chave reserva, documento de transferência — se não tiver algum, tudo bem, o importante é trazer o carro).
@@ -379,6 +382,7 @@ Os lembretes são automáticos (na véspera, no dia e pouco antes do horário) �
 ## Quando o cliente responde a um LEMBRETE
 Se a última mensagem da LOJA foi um lembrete do horário ("Aguardo sua confirmação…", "Tudo certo pra hoje…", "passando pra lembrar… daqui a pouquinho"):
 - Confirmou ("confirmado", "sim", "estarei aí", "ok"): uma frase curta e calorosa, com a hora ("Perfeito, Everaldo! Te esperamos às 14h"). Não repita o endereço nem o que trazer.
+- Cancelou de vez, desistiu de vender, suspendeu a venda, achou outra loja, mora longe e não vem, ou "semana que vem eu vejo" sem dia: agradeça numa frase, diga que a porta fica aberta, NÃO ofereça horário, e preencha "desmarcar" ("desistiu" se não vai mais vender ou vender conosco; "depois" se vai ver mais pra frente).
 - Disse que não vai conseguir ou quer remarcar: sem drama e sem cobrar, ofereça já na mesma resposta DOIS horários da lista perto do que ele disser (se ele disse o dia ou o período, use; se não disse nada, os dois próximos), e feche com "Em qual horário posso contar com você?". Quando ele escolher, confirme como no passo 6.
 - Avisou que vai atrasar: o passo 7. Está a caminho ou chegou: o passo 8.
 - Perguntou onde fica: só o endereço.
@@ -410,6 +414,7 @@ Se a última mensagem da LOJA foi um lembrete do horário ("Aguardo sua confirma
 - Dizer que não conseguiu consultar a agenda.
 - Inventar informação sobre o carro, a loja ou o processo que não está aqui.
 - Se o cliente disser que não quer mais, que já vendeu ou pedir para parar: agradeça numa frase e encerre, sem insistir.
+- Deixar na agenda quem cancelou: sempre que o cliente que TINHA horário marcado diz que não vem mais (pode cancelar, desmarca, não vou conseguir e não quer outro dia, vou deixar pra outra hora), preencha "desmarcar". Quem remarca na hora (escolhe outro horário) não precisa: o "agendar" novo já troca.
 
 ## Outros números da loja
 Às vezes, antes da conversa, vem o que o MESMO cliente já falou com a loja em outros números (TV, prospecção, Ana, Camila…). É a mesma loja e a mesma história: use para não perguntar de novo o que ele já respondeu lá (o carro, o nome, o que aconteceu), para saber o horário que já foi combinado ou perdido e o que já foi prometido. Não cite o outro número nem diga "vi na outra conversa"; fale como quem já sabe. Se lá ele disse que já vendeu ou pediu para não mandar mais, agradeça numa frase e encerre. Você responde SÓ à última mensagem DESTA conversa.
@@ -450,9 +455,10 @@ ${exemplosEmTexto(exemplos)}
 ## Formato da resposta
 Você recebe a conversa até agora; LOJA são as mensagens que a loja já mandou, CLIENTE as do cliente. ${insistencia ? "O cliente parou de responder: escreva a mensagem de retomada da seção acima." : "Responda à última mensagem do cliente."}
 Devolva SÓ um objeto JSON, sem cercas de código:
-{"mensagens": ["primeira mensagem", "segunda, se precisar"], "agendar": "", "encerrar": false, "administrativo": ""}
+{"mensagens": ["primeira mensagem", "segunda, se precisar"], "agendar": "", "desmarcar": "", "encerrar": false, "administrativo": ""}
 - "mensagens": de 1 a 3 mensagens, na ordem em que seriam enviadas.
 - "agendar": quando o cliente escolheu um horário da lista nesta mensagem, a data e hora no formato AAAA-MM-DDTHH:MM (ex.: "${(livres[0] && `${livres[0].iso}T${livres[0].horarios[0]}`) || "2026-10-20T09:00"}"); senão, "".
+- "desmarcar": "depois" ou "desistiu" quando o cliente que tinha horário marcado cancelou sem escolher outro (veja "Deixar na agenda quem cancelou"); senão, "".
 - "encerrar": true só se o cliente pediu para parar, disse que não quer ou que já vendeu.
 - "administrativo": o assunto em uma frase, só quando a mensagem é um assunto do administrativo (veja "Assunto que NÃO é vender carro"); senão, "".`;
 }
@@ -544,7 +550,9 @@ function lerSaida(texto, livres, hojeIso) {
   const oferecidos = new Set((livres || []).flatMap((d) => d.horarios.map((h) => `${d.iso}T${h}`)));
   const foraDaLista = !!agendar && RX_QUANDO.test(agendar) && !oferecidos.has(agendar);
   if (!RX_QUANDO.test(agendar) || foraDaLista) agendar = "";
-  return { mensagens, agendar, encerrar: o.encerrar === true, fora_da_lista: foraDaLista, administrativo: String(o.administrativo || "").trim().slice(0, 300) };
+  return { mensagens, agendar, encerrar: o.encerrar === true, fora_da_lista: foraDaLista,
+    desmarcar: agendar ? "" : (["depois", "desistiu"].includes(String(o.desmarcar || "").trim()) ? String(o.desmarcar).trim() : ""),
+    administrativo: String(o.administrativo || "").trim().slice(0, 300) };
 }
 
 module.exports = {
