@@ -2178,6 +2178,14 @@ arquivo e na leitura da IA (`?acao=procurar`); placa com traço vira sem traço.
 mensagens MAIS RECENTES (trazia as 500 primeiras). **Citar e a marca "Encaminhada" do lado do cliente pedem a
 ponte republicada e o número reiniciado**; sem isso a resposta sai sem a citação.
 
+**Apagar para todos e editar (28/11/2026, a Meiriane pelo suporte, aprovado pelo Derek).** Na setinha do balão
+que a loja mandou: "Editar" (só texto, até 15 minutos) e "Apagar para todos" (até 2 dias) — os prazos do WhatsApp,
+conferidos na tela e no servidor (`?recurso=conversas&id=&acao=apagar|editar`), porque fora deles o WhatsApp aceita
+e não muda nada no celular do cliente. A ponte ganhou `/alterar` (`alterar`, no `servidor.mjs`: `delete` e `edit` com
+a chave `fromMe`). **O texto apagado não some daqui**: fica riscado, com `anexo.apagada` {por, em}; a edição guarda o
+texto de antes em `anexo.editada.antes`. O que o cliente apaga ou edita do lado dele continua não chegando (a ponte
+descarta `protocolMessage`). Mensagem sem o id do WhatsApp (`erp-…`) não tem as opções.
+
 **A lista de conversas lia os leads sem ordem e com teto** (`limit=1000`
 com 1.486 leads): o lead recente sumia e a conversa do Kiko, ligada a um
 lead que compareceu, aparecia "sem contato". Agora vêm os leads da página

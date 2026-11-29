@@ -1211,6 +1211,15 @@ async function waEnviar(id, texto, responde) {
   if (!r.ok) throw new Error(d.erro || "Não consegui enviar.");
   return d;
 }
+/* Apagar para todos e editar a mensagem enviada (28/11/2026). */
+async function waAlterar(id, mensagem, acao, texto) {
+  const r = await fetchAut(`/api/atendimento?recurso=conversas&acao=${acao}&id=${encodeURIComponent(id)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mensagem, texto: texto || undefined }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || "Não consegui.");
+  return d;
+}
 /* Pesquisar nas mensagens (09/11/2026): texto, nome do arquivo e a leitura
  * da IA, nos mesmos números que a caixa mostra. */
 async function waProcurar({ q, canal, operacao, comercial, negociacao, tipo }) {
@@ -11491,7 +11500,7 @@ function Avatar({ nome, tam }) {
   );
 }
 
-function ListaDeBaloes({ msgs, aoResponder, aoEncaminhar, foco }) {
+function ListaDeBaloes({ msgs, aoResponder, aoEncaminhar, aoAlterar, foco }) {
   let ultimo = "", lado = null;
   return (msgs || []).map((m) => {
     const dia = diaDaMensagem(m.quando);
@@ -11511,15 +11520,33 @@ function ListaDeBaloes({ msgs, aoResponder, aoEncaminhar, foco }) {
             </span>
           </div>
         )}
-        <Balao m={m} primeiro={primeiro} aoResponder={aoResponder} aoEncaminhar={aoEncaminhar} foco={foco === m.id} />
+        <Balao m={m} primeiro={primeiro} aoResponder={aoResponder} aoEncaminhar={aoEncaminhar} aoAlterar={aoAlterar} foco={foco === m.id} />
       </React.Fragment>
     );
   });
 }
 
-function Balao({ m, primeiro = true, aoResponder, aoEncaminhar, foco }) {
+function Balao({ m, primeiro = true, aoResponder, aoEncaminhar, aoAlterar, foco }) {
   const meu = !!m.eco;
   const anexo = m.anexo || {};
+  /* APAGAR E EDITAR (28/11/2026, a Meiriane pelo suporte). Só o que a loja
+     mandou, e dentro do prazo do WhatsApp: editar até 15 minutos, apagar
+     para todos até 2 dias. O servidor confere de novo. O texto apagado
+     continua aqui, riscado: o cliente não vê mais, a loja sabe o que foi dito. */
+  const [editando, setEditando] = useState(null);
+  const [alterando, setAlterando] = useState(false);
+  const [erroAlt, setErroAlt] = useState("");
+  const idadeMin = (Date.now() - Date.parse(m.quando)) / 60000;
+  const alteravel = !!aoAlterar && meu && !!m.wa_id && !/^erp-/.test(String(m.wa_id)) && m.tipo !== "reacao" && !anexo.apagada;
+  const podeEditar = alteravel && m.tipo === "texto" && idadeMin <= 15;
+  const podeApagar = alteravel && idadeMin <= 2 * 24 * 60;
+  const alterar = async (acao, texto) => {
+    if (alterando) return;
+    setAlterando(true); setErroAlt("");
+    try { await aoAlterar(m, acao, texto); setEditando(null); }
+    catch (e) { setErroAlt(e.message); }
+    setAlterando(false);
+  };
   const [url, setUrl] = useState("");
   const [indo, setIndo] = useState(false);
   const [erro, setErro] = useState("");
@@ -11527,7 +11554,7 @@ function Balao({ m, primeiro = true, aoResponder, aoEncaminhar, foco }) {
   // Encaminha-se o que a caixa tem: texto, ou arquivo guardado (desde 06/10/2026).
   const daPraEncaminhar = m.tipo === "midia" ? !!anexo.chave : !!String(m.texto || "").trim();
   const podeResponder = !!aoResponder && !!m.wa_id && !/^erp-/.test(String(m.wa_id)) && m.tipo !== "reacao";
-  const temMenu = podeResponder || (aoEncaminhar && daPraEncaminhar) || !!m.texto;
+  const temMenu = podeResponder || (aoEncaminhar && daPraEncaminhar) || !!m.texto || podeApagar;
   const citada = anexo.responde;
 
   const QUE = { audio: anexo.voz ? "áudio de voz" : "áudio", image: "foto", video: "vídeo",
@@ -11571,6 +11598,13 @@ function Balao({ m, primeiro = true, aoResponder, aoEncaminhar, foco }) {
             )}
             {!!m.texto && (
               <button onClick={() => { setMenu(false); try { navigator.clipboard.writeText(m.texto); } catch (e) {} }} className="block w-full px-4 py-2 text-left hover:bg-[#F5F6F6]">Copiar texto</button>
+            )}
+            {podeEditar && (
+              <button onClick={() => { setMenu(false); setErroAlt(""); setEditando(String(m.texto || "")); }} className="block w-full px-4 py-2 text-left hover:bg-[#F5F6F6]">Editar</button>
+            )}
+            {podeApagar && (
+              <button onClick={() => { setMenu(false); if (window.confirm("Apagar esta mensagem para todos? O cliente deixa de ver; aqui ela fica riscada.")) alterar("apagar"); }}
+                className="block w-full px-4 py-2 text-left hover:bg-[#F5F6F6]" style={{ color: "#C0392B" }}>Apagar para todos</button>
             )}
           </div>
         )}
@@ -11646,8 +11680,29 @@ function Balao({ m, primeiro = true, aoResponder, aoEncaminhar, foco }) {
         {m.tipo === "reacao" && (
           <div className="text-[15px]">{(m.anexo && m.anexo.emoji) || "reagiu"}</div>
         )}
-        {!!m.texto && <div className="whitespace-pre-wrap text-[14.2px] leading-[19px]">{m.texto}</div>}
+        {anexo.apagada && (
+          <div className="mb-0.5 pr-4 text-[12px] italic" style={{ color: "#C0392B" }}>
+            🚫 Apagada para todos{anexo.apagada.por ? ` por ${anexo.apagada.por}` : ""}{anexo.apagada.em ? ` · ${horaCurta(anexo.apagada.em)}` : ""}
+          </div>
+        )}
+        {editando !== null ? (
+          <div className="min-w-[240px]">
+            <textarea value={editando} onChange={(e) => setEditando(e.target.value)} rows={Math.min(8, Math.max(2, editando.split("\n").length))} autoFocus
+              onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setEditando(null); } }}
+              className="w-full rounded-md border px-2 py-1 text-[14px]" style={{ borderColor: "#B7C4BE", background: "#fff" }} />
+            <div className="mt-1 flex justify-end gap-3 text-[12.5px] font-semibold">
+              <button onClick={() => setEditando(null)} style={{ color: WA.mute }}>cancelar</button>
+              <button onClick={() => alterar("editar", editando.trim())} disabled={alterando || !editando.trim()}
+                style={{ color: "#008069", opacity: alterando || !editando.trim() ? 0.5 : 1 }}>{alterando ? "salvando…" : "salvar"}</button>
+            </div>
+          </div>
+        ) : (
+          !!m.texto && <div className="whitespace-pre-wrap text-[14.2px] leading-[19px]"
+            style={anexo.apagada ? { textDecoration: "line-through", color: WA.mute } : undefined}>{m.texto}</div>
+        )}
+        {erroAlt && <div className="mt-1 text-[12px]" style={{ color: "#C0392B" }}>{erroAlt}</div>}
         <div className="-mb-0.5 mt-0.5 flex items-center justify-end gap-1 text-[11px]" style={{ color: WA.mute }}>
+          {anexo.editada && !anexo.apagada && <span title={anexo.editada.antes ? `Antes: ${anexo.editada.antes}` : ""}>editada</span>}
           {horaCurta(m.quando)}
           {meu && m.estado && (
             <span style={{ color: m.estado === "lida" ? WA.azul : WA.mute, letterSpacing: "-3px", paddingRight: 3 }}>
@@ -12084,7 +12139,11 @@ function Conversa({ conversa, aoVoltar, aoVirarLead, equipe, aoMarcar, aoAbrir, 
         )}
         <ListaDeBaloes msgs={msgs} foco={foco}
           aoResponder={(m) => { setRespondendo(m); setTimeout(() => caixa.current && caixa.current.focus(), 0); }}
-          aoEncaminhar={(m) => setEncaminhando(m)} />
+          aoEncaminhar={(m) => setEncaminhando(m)}
+          aoAlterar={async (m, acao, texto) => {
+            await waAlterar(conversa.id, m.id, acao, texto);
+            try { setMsgs(await waMensagens(conversa.id)); } catch (e) {}
+          }} />
         <div ref={fim} />
       </div>
 

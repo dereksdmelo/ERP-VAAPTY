@@ -414,6 +414,23 @@ async function jidDe(para) {
   _jids.set(d, { jid: null, q: Date.now() });
   return null;
 }
+/* APAGAR PARA TODOS E EDITAR (28/11/2026, a Meiriane pelo suporte). So mensagem que ESTE numero mandou: a chave
+   vai com fromMe. O WhatsApp e quem decide o prazo (editar uns 15 min, apagar uns 2 dias); passou, ele aceita
+   aqui e nao muda nada do outro lado, por isso o ERP confere o prazo antes de chamar. */
+async function alterar(para, b) {
+  if (!sock || st.estado !== "conectado") return { ok: false, erro: "O número está desconectado — escaneie o QR code." };
+  const jid = await jidDe(para);
+  if (!jid) return { ok: false, erro: "Esse número não tem WhatsApp." };
+  const id = String(b.id || "");
+  if (!id) return { ok: false, erro: "faltou a mensagem" };
+  const key = { remoteJid: jid, fromMe: true, id };
+  try {
+    if (b.acao === "apagar") await sock.sendMessage(jid, { delete: key });
+    else if (b.acao === "editar" && String(b.texto || "").trim()) await sock.sendMessage(jid, { text: String(b.texto), edit: key });
+    else return { ok: false, erro: "ação desconhecida" };
+    return { ok: true };
+  } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
+}
 async function enviar(para, c) {
   if (!sock || st.estado !== "conectado") return { ok: false, erro: "O número está desconectado — escaneie o QR code." };
   const jid = await jidDe(para);
@@ -482,7 +499,7 @@ async function enviar(para, c) {
 
   return {
     get st() { return st; }, get sock() { return sock; }, get ligando() { return ligando; },
-    ligar, enviar, authZerar,
+    ligar, enviar, alterar, authZerar,
     info: () => ({ lids: lidPn.size, esperandoLid: [...esperandoLid.values()].reduce((a, l) => a + l.length, 0), pulados: pulados.slice(0, 10), testeBotoes: testeLog.slice(0, 9) }),
   };
 }
@@ -510,6 +527,7 @@ http.createServer(async (req, res) => {
       memoriaMB: Math.round(process.memoryUsage().rss / 1048576), heapMB: Math.round(process.memoryUsage().heapUsed / 1048576), numeros: canais.size }, c.st)); }
     const sock = c && c.sock, st = c && c.st;
     if (u.pathname === "/enviar" && req.method === "POST") { const b = JSON.parse(await lerCorpo(req) || "{}"); return json(res, 200, await c.enviar(b.para, b.conteudo || {})); }
+    if (u.pathname === "/alterar" && req.method === "POST") { const b = JSON.parse(await lerCorpo(req) || "{}"); return json(res, 200, await c.alterar(b.para, b)); }
     /* OS GRUPOS DESTE NUMERO (22/10/2026), para o gerente escolher na tela para onde vai o aviso de chegada.
        So id, nome e quantos participantes: os numeros de quem esta no grupo nao saem daqui. */
     if (u.pathname === "/grupos") {

@@ -3784,6 +3784,69 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, registrada: !!msgId });
     }
 
+    /* APAGAR PARA TODOS E EDITAR (28/11/2026, a Meiriane pelo suporte: "há
+     * possibilidade de editar ou apagar a mensagem enviada"). Só mensagem
+     * que a loja mandou, lida com o token e DENTRO desta conversa. O prazo
+     * é o do WhatsApp (editar 15 min, apagar 2 dias): fora dele o servidor
+     * de lá aceita e não muda nada no celular do cliente, então a recusa é
+     * aqui, com o motivo. O texto original NÃO some do sistema: fica em
+     * `anexo.apagada` / `anexo.editada`, com quem fez e quando. */
+    if (RX_UUID.test(id) && req.method === "POST" && ["apagar", "editar"].indexOf(String(req.query.acao || "")) >= 0) {
+      const acao = String(req.query.acao);
+      const c = await lerCorpo(req) || {};
+      const mid = String(c.mensagem || "");
+      if (!RX_UUID.test(mid)) return res.status(400).json({ erro: "Faltou a mensagem." });
+      const novoTexto = String(c.texto || "").replace(/\r/g, "").trim();
+      if (acao === "editar" && !novoTexto) return res.status(400).json({ erro: "Escreva o texto novo." });
+      if (novoTexto.length > 4000) return res.status(400).json({ erro: "Mensagem longa demais (o limite é 4.000 caracteres)." });
+      const cv = (await banco(`${REST_CV}?select=id,telefone,grupo,wa_canal(slug,ativo)&id=eq.${id}`, { headers: cabecalhos(tok) }) || [])[0];
+      if (!cv || !cv.wa_canal) return res.status(404).json({ erro: "Conversa não encontrada." });
+      const m = (await banco(`${URL_BASE}/rest/v1/wa_mensagem?select=id,wa_id,eco,tipo,texto,anexo,quando&id=eq.${mid}&conversa_id=eq.${id}`, { headers: cabecalhos(tok) }) || [])[0];
+      if (!m) return res.status(404).json({ erro: "Mensagem não encontrada nesta conversa." });
+      if (!m.eco) return res.status(409).json({ erro: "Só dá para apagar ou editar mensagem que a loja mandou." });
+      if (!m.wa_id || /^erp-/.test(String(m.wa_id))) return res.status(409).json({ erro: "Esta mensagem ficou sem o identificador do WhatsApp; apague pelo celular." });
+      const an = m.anexo && typeof m.anexo === "object" ? m.anexo : {};
+      if (an.apagada) return res.status(409).json({ erro: "Esta mensagem já foi apagada." });
+      const idadeMin = (Date.now() - Date.parse(m.quando)) / 60000;
+      if (acao === "editar") {
+        if (m.tipo !== "texto") return res.status(409).json({ erro: "Só mensagem de texto pode ser editada." });
+        if (idadeMin > 15) return res.status(409).json({ erro: "O WhatsApp só deixa editar até 15 minutos depois de enviar." });
+        if (novoTexto === String(m.texto || "")) return res.status(200).json({ ok: true });
+      } else if (idadeMin > 2 * 24 * 60) {
+        return res.status(409).json({ erro: "O WhatsApp só deixa apagar para todos até 2 dias depois de enviar." });
+      }
+      const segredo = process.env.PONTE_SEGREDO || "";
+      const base = process.env.PONTE_URL || "";
+      if (!segredo || (!req.ponte && !base)) return res.status(503).json({ erro: "A ponte do WhatsApp não está configurada." });
+      let d = {};
+      try {
+        const alvo = `${base || "https://ponte"}/alterar?canal=${encodeURIComponent(cv.wa_canal.slug)}`;
+        const pedido = {
+          method: "POST", signal: AbortSignal.timeout(30000),
+          headers: { "x-ponte-segredo": segredo, "Content-Type": "application/json" },
+          body: JSON.stringify({ para: cv.telefone, id: m.wa_id, acao, texto: novoTexto }),
+        };
+        const r = req.ponte ? await req.ponte.fetch(alvo, pedido) : await fetch(alvo, pedido);
+        d = await r.json().catch(() => ({ ok: false, erro: `a ponte respondeu ${r.status}` }));
+      } catch (e) { d = { ok: false, erro: "a ponte não respondeu" }; }
+      if (!d || !d.ok) return res.status(502).json({ erro: `Não deu: ${limpar((d && d.erro) || "a ponte não aceitou")}.` });
+      let nome = null;
+      try {
+        const eu = donoDoToken(tok);
+        nome = eu ? ((await banco(`${URL_BASE}/rest/v1/perfil?select=nome&id=eq.${eu}&limit=1`, { headers: cabecalhos(tok) }) || [])[0] || {}).nome || null : null;
+      } catch (e) {}
+      const marca = { por: nome, em: new Date().toISOString() };
+      const mud = acao === "apagar"
+        ? { anexo: { ...an, apagada: marca } }
+        : { texto: novoTexto, anexo: { ...an, editada: { ...marca, antes: String((an.editada && an.editada.antes) || m.texto || "").slice(0, 4000) } } };
+      let gravou = false;
+      try {
+        const g = await banco(`${URL_BASE}/rest/v1/wa_mensagem?id=eq.${mid}`, { method: "PATCH", headers: json(tok, { Prefer: "return=representation" }), body: JSON.stringify(mud) });
+        gravou = Array.isArray(g) ? g.length > 0 : !!g;
+      } catch (e) {}
+      return res.status(200).json({ ok: true, registrada: gravou });
+    }
+
     if (RX_UUID.test(id) && req.method === "POST" && String(req.query.acao || "") === "lead") {
       const atual = (await banco(`${REST_CV}?select=id,telefone,nome,lead_id,anuncio,wa_canal(slug,nome,comercial)&id=eq.${id}`,
         { headers: cabecalhos(tok) }) || [])[0];
