@@ -3942,6 +3942,11 @@ em 20 h. Os ids vão para `ia_followup.wa_ids`, reconhecidos por `ia_fila`, `ia_
 depois"*):** contado de quando a loja falou e o cliente parou, 20 min, 2 h, 5 h, e dali de 22 em 22 h, até 5. Cada um
 espera também um mínimo desde o anterior (20 min, 1h30, 3 h, 22 h), para o silêncio da noite não virar três mensagens
 seguidas de manhã. Teto de 150 por dia. A 1ª é uma frase curtinha puxando a conversa; a 2ª já traz o próximo passo.
+**O dia da semana confere com a data (28/11/2026).** Nos primeiros três dias (357 follow-ups, 57 respostas, 8
+agendados) a Flávia escreveu "segunda (01/12)" — segunda era 30/11. `acertarDias` (em `lerSaida`, vale para toda
+resposta dela) confere cada "dia-da-semana … dd/mm": se não batem, fica a data que está na lista de horários livres (a
+escrita, ou a próxima daquele dia da semana), senão a data com o dia da semana certo. E a instrução do follow-up proíbe
+repetir pergunta que a loja já fez e dizer que o cliente "voltou" — dois tropeços do mesmo dia.
 
 **O assunto que não é vender carro vai para o ADM (0182, 26/11/2026, o Derek: *"o cliente já fechou e quer discutir um
 pagamento, ou uma multa… direcionar para o número do administrativo… e enviar uma mensagem para o whats do

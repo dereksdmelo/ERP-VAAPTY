@@ -470,15 +470,46 @@ Escreva UMA mensagem curta (duas só se a segunda for o horário), retomando do 
 ${ins.nome ? `- COMECE PELO NOME dele: ${ins.nome} ("Oi, ${ins.nome}!"). Cite o carro, se souber.` : "- COMECE PELO NOME dele, se ele aparecer na conversa (o cliente disse, ou a loja já chamou). Se não aparecer, sem nome. Cite o carro, se souber."} Não se apresente de novo.
 - Se faltava o período ou o dia: pergunte de novo de um jeito diferente e leve ("Consegue passar aqui essa semana? Fica melhor de manhã ou à tarde?").
 - Se a loja tinha oferecido horários: ofereça DOIS horários da lista (os próximos, com dia da semana e data) e feche com "Em qual horário posso contar com você?".
-- Se faltava o carro: pergunte o modelo e o ano de outro jeito, junto com o convite para a avaliação.
+- Se faltava o carro e a loja só perguntou UMA vez: pergunte o modelo e o ano de outro jeito, junto com o convite para a avaliação. Se já perguntou duas vezes, não pergunte mais.
 - Se ele disse que ia pensar, falar com alguém ou ver depois: pergunte com leveza se conseguiu ver, e lembre que a avaliação é gratuita e sem compromisso.
 ${n === 1 ? "- Tom da 1ª (uns 20 minutos depois): UMA frase curtinha, como quem só puxa a conversa de volta, retomando a última pergunta com outras palavras — sem cobrar e sem dizer que ele sumiu." : ""}${n === 2 ? "- Tom da 2ª (umas 2 horas depois): leve, como quem continua a conversa, já com o próximo passo concreto (o período, ou os dois horários)." : ""}${n > 2 && !ultima ? "- Tom desta: traga um motivo para vir — a avaliação é gratuita, leva uns 20 a 40 minutos e a proposta sai na hora, da rede de lojistas; ele só fecha se gostar. Não repita o texto das tentativas anteriores." : ""}${ultima ? "- Esta é a ÚLTIMA: deixe a porta aberta, sem pressão (\"quando fizer sentido pra você, é só me chamar aqui que eu reservo um horário\"). Não ofereça horário." : ""}
+- NÃO repita pergunta que a loja JÁ FEZ nesta conversa e que ele não respondeu (o carro, o nome, o período): pergunta ignorada duas vezes não vai ser respondida na terceira. Se faltam o carro ou o nome, siga sem eles e vá para o horário.
+- Quem escreve é você, porque ELE ficou em silêncio: nunca diga que ele voltou, apareceu, respondeu ou "que bom falar com você de novo".
+- Ao citar dia, copie o dia da semana e a data EXATAMENTE como estão na lista de horários livres.
 Nunca: "sumiu?", "ainda está aí?", cobrança, reclamação, ou a mesma frase de uma mensagem anterior da loja. "agendar" fica "" e "encerrar" fica false.
 
 `;
 }
 
 /* ------------------------- a saída ------------------------- */
+
+/* O DIA DA SEMANA CONFERE COM A DATA (28/11/2026). A Flávia escreveu "segunda (01/12)" para a Elizane — segunda era 30/11.
+ * O modelo erra calendário; o código não. Em cada "dia-da-semana … dd/mm" das mensagens, se os dois não batem, vale o
+ * que está na lista de horários livres: a data escrita, se ela está na lista; senão a próxima data daquele dia da semana,
+ * se ESSA está; senão a data, com o dia da semana trocado para o certo. */
+const RX_DIA_DATA = /\b(domingo|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado)(-feira)?(,?\s*\(?\s*(?:dia\s+)?)(\d{1,2})\/(\d{1,2})(?!\/\d)/gi;
+const IDX_DIA = { domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6 };
+function acertarDias(texto, livres, hojeIso) {
+  const hoje = String(hojeIso || new Date().toISOString()).slice(0, 10);
+  const ano = Number(hoje.slice(0, 4)), mesHoje = Number(hoje.slice(5, 7));
+  const naLista = new Set((livres || []).map((d) => d.iso));
+  const isoDe = (d, m) => `${m < mesHoje - 6 ? ano + 1 : ano}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const semana = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay();
+  return String(texto || "").replace(RX_DIA_DATA, (tudo, dia, feira, meio, dd, mm) => {
+    const chave = dia.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const quer = IDX_DIA[chave];
+    const iso = isoDe(Number(dd), Number(mm));
+    if (quer === undefined || isNaN(Date.parse(iso)) || semana(iso) === quer) return tudo;
+    let prox = hoje;
+    for (let i = 0; i < 8 && semana(prox) !== quer; i++) prox = new Date(Date.parse(`${prox}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const ddmm = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
+    if (!naLista.has(iso) && naLista.has(prox)) return `${dia}${feira || ""}${meio}${ddmm(prox)}`;
+    const certo = DIAS[semana(iso)];
+    const nome = feira ? certo : certo.replace("-feira", "");
+    const comMaiuscula = dia[0] === dia[0].toUpperCase() ? nome[0].toUpperCase() + nome.slice(1) : nome;
+    return `${comMaiuscula}${meio}${dd}/${mm}`;
+  });
+}
 
 const RX_QUANDO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
@@ -487,7 +518,7 @@ const RX_QUANDO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
  * que estava na lista: modelo que inventa hora marca cliente num
  * horário que a loja não tem.
  */
-function lerSaida(texto, livres) {
+function lerSaida(texto, livres, hojeIso) {
   const s = String(texto || "");
   const i = s.indexOf("{"), j = s.lastIndexOf("}");
   let o = null;
@@ -507,7 +538,7 @@ function lerSaida(texto, livres) {
     return livre ? { mensagens: [livre.slice(0, 1500)], agendar: "", encerrar: false, fora_da_lista: false, formato_livre: true } : null;
   }
   if (!o || !Array.isArray(o.mensagens)) return null;
-  const mensagens = o.mensagens.map((m) => String(m == null ? "" : m).trim()).filter(Boolean).slice(0, 3);
+  const mensagens = o.mensagens.map((m) => acertarDias(String(m == null ? "" : m).trim(), livres, hojeIso)).filter(Boolean).slice(0, 3);
   if (!mensagens.length) return null;
   let agendar = String(o.agendar || "").trim().slice(0, 16);
   const oferecidos = new Set((livres || []).flatMap((d) => d.horarios.map((h) => `${d.iso}T${h}`)));
@@ -518,5 +549,5 @@ function lerSaida(texto, livres) {
 
 module.exports = {
   CONFIG_PADRAO, ENDERECO, POR_HORARIO, paredeDe, horariosDoDia, horariosLivres,
-  conversaEmTexto, historicoEmTexto, pontosDe, instrucao, especialDoDia, lerSaida, semNumeros, aberturaRetomada, nomeParaChamar, textoLembrete, foneLegivel,
+  conversaEmTexto, historicoEmTexto, pontosDe, instrucao, especialDoDia, lerSaida, semNumeros, aberturaRetomada, nomeParaChamar, textoLembrete, foneLegivel, acertarDias,
 };

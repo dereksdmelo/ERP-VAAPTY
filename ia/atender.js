@@ -144,7 +144,7 @@ async function atenderFila(env) {
       }
       let saida = "", uso = null;
       try { const d = JSON.parse(corpo); saida = ((d.content || []).find((x) => x.type === "text") || {}).text || ""; uso = d.usage || null; } catch (e) {}
-      const p = FLAVIA.lerSaida(saida, livres);
+      const p = FLAVIA.lerSaida(saida, livres, agora);
       // Texto fora do formato não sai para o cliente: no treino ele é
       // mostrado marcado, aqui não há ninguém para julgar antes.
       if (!p || p.formato_livre) { await fim("falhou", { erro: "resposta fora do formato", uso }); continue; }
@@ -414,7 +414,7 @@ async function insistir(env) {
   }
   let saida = "";
   try { const d = JSON.parse(corpo); saida = ((d.content || []).find((x) => x.type === "text") || {}).text || ""; } catch (e) {}
-  const p = FLAVIA.lerSaida(saida, livres);
+  const p = FLAVIA.lerSaida(saida, livres, agora);
   if (!p || p.formato_livre || p.encerrar) { await gravar("falhou", { erro: p && p.encerrar ? "a IA preferiu encerrar" : "resposta fora do formato" }); return { erro: "fora do formato" }; }
 
   const para = String(alvo.telefone || "").replace(/\D/g, "");
