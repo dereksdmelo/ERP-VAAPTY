@@ -1061,7 +1061,7 @@ async function particular(req, res, tok) {
     if (!gerente) return res.status(403).json({ erro: "Só o gerente muda o WhatsApp dos anúncios." });
     const c0 = (await corpoDe(req)) || {};
     const fone = String(c0.whats || "").replace(/\D/g, "");
-    if (fone && (fone.length < 10 || fone.length > 13)) return res.status(400).json({ erro: "WhatsApp com DDD, por exemplo (47) 99707-6867." });
+    if (fone && (fone.length < 10 || fone.length > 13)) return res.status(400).json({ erro: "WhatsApp com DDD, por exemplo (47) 99795-3691." });
     const r = await supa(`${base("config_loja")}?id=gt.0`, { method: "PATCH", headers: cabecalhos(tok, { Prefer: "return=representation" }),
       body: JSON.stringify({ whats_particular: fone || null }) });
     if (!(Array.isArray(r) && r.length)) return res.status(403).json({ erro: "A regra do banco recusou." });

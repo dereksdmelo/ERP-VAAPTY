@@ -7322,5 +7322,5 @@ o código curto (8 primeiros do id) e a página `/c/<código>`, montada no servi
 caminho. Os links que o ERP monta são do domínio do Shinkai (`ANUNCIO_BASE`: o da página quando já é shinkai.com.br,
 senão `https://erp.shinkai.com.br`; o servidor usa `ANUNCIO_DOMINIO`, com o mesmo padrão) — **trocar para um domínio
 mais curto (carros.shinkai.com.br) é uma rota a mais no repasse do Mateus e esta constante**. O WhatsApp do anúncio é
-`config_loja.whats_particular` (o gerente muda em Vitrine → Link do anúncio; nasceu com 47 99707-6867); sem ele, vale
+`config_loja.whats_particular` (o gerente muda em Vitrine → Link do anúncio; nasceu com 47 99707-6867 e no mesmo dia virou 47 99795-3691); sem ele, vale
 o número de uso particular da ponte. A mensagem do WhatsApp leva o link do carro, para o vendedor saber de qual se fala.

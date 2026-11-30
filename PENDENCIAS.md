@@ -94,7 +94,7 @@ A especificação está em https://claude.ai/artifact/MBChYaE5sEXQpKUph8tYrY. O 
   da ficha responde 503.
 - **Mateus:** perfil Vendedor no Shinkai, ler `venda_particular`/`preco_particular`, chamar os webhooks, mostrar o CRM.
 - **Link de anúncio** (0190/0191, no ar em erp.shinkai.com.br/carros e /c/<código>): o WhatsApp dos anúncios é o
-  47 99707-6867 (configurável). Para as conversas dele entrarem no ERP e no CRM, ligar o número na ponte com o uso
+  47 99795-3691 (configurável; era 47 99707-6867 até 30/11). Para as conversas dele entrarem no ERP e no CRM, ligar o número na ponte com o uso
   "Venda a particular". Um domínio mais curto (carros.shinkai.com.br) é uma rota a mais no repasse do Mateus.
 - **ERP:** mandar ao Shinkai os carros de fora do estoque (depois que ele confirmar a API); reenviar o carro quando o
   preço particular muda; ligar um número de WhatsApp com o uso "Venda a particular" (a caixa e o CRM já existem, 0189); a venda a particular fechada (contrato PF, rentabilidade), o
