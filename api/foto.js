@@ -1910,6 +1910,33 @@ module.exports = async function handler(req, res) {
     catch (e) { return res.status(200).json({ ok: true, chave: "", erro: "falhou" }); }
   }
 
+  /* O LINK DE ANÚNCIO DOS CARROS PARTICULARES (0190), sem login. A lista sai de `particular_vitrine_publica` (só o
+   * que vai num anúncio, e só carro com preço particular); aqui as fotos são assinadas por uma hora — a função só
+   * devolve caminhos de carros que estão na vitrine. O "quero que me chamem" vira cliente do CRM. */
+  if (String(req.query.recurso || "") === "vitrine-publica") {
+    try {
+      if (req.method === "POST") {
+        const c = await lerJson(req) || {};
+        if (c.site) return res.status(200).json({ ok: true });   // o campo escondido que só robô preenche
+        const r = await rpcAnonFoto("particular_lead_publico", {
+          p_franquia: String(c.f || "") || null, p_nome: String(c.nome || "").slice(0, 120), p_telefone: String(c.telefone || "").slice(0, 30),
+          p_carro_id: RX_UUID.test(String(c.carro_id || "")) ? c.carro_id : null, p_utm: c.utm && typeof c.utm === "object" ? c.utm : {},
+        });
+        if (!r || !r.ok) return res.status(400).json({ erro: (r && r.erro) || "Não consegui registrar. Tente de novo." });
+        return res.status(200).json({ ok: true });
+      }
+      const id = RX_UUID.test(String(req.query.id || "")) ? req.query.id : null;
+      const d = await rpcAnonFoto("particular_vitrine_publica", { p_franquia: String(req.query.f || "") || null, p_id: id });
+      if (!d || !d.ok) return res.status(404).json({ erro: "Loja não encontrada." });
+      const caminhos = [];
+      (d.carros || []).forEach((x) => (x.fotos || []).forEach((f) => caminhos.push(f)));
+      const links = await assinar(caminhos.slice(0, 400));
+      const carros = (d.carros || []).map((x) => ({ ...x, fotos: (x.fotos || []).map((f) => links[f]).filter(Boolean) }));
+      res.setHeader("Cache-Control", "public, max-age=120");
+      return res.status(200).json({ loja: d.loja, cidade: d.cidade, whats: d.whats, carros });
+    } catch (e) { return res.status(502).json({ erro: "Não consegui carregar os carros." }); }
+  }
+
   // O currículo do "Trabalhe conosco" chega sem login (0174), pelo token da candidatura.
   if (String(req.query.recurso || "") === "rh-curriculo") {
     try { return await rhCurriculoPublico(req, res); }

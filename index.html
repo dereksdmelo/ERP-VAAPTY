@@ -33142,6 +33142,11 @@ function destinosPara(perfil) {
  * O vendedor não vê custo, margem nem preço de lojista: a lista vem de `particular_vitrine()`, que não devolve nada
  * disso a ele, e o banco o barra no estoque e no atendimento (fora_vendedor). O preço muda por
  * `particular_preco()`, que recusa valor menor ou igual ao de lojista — a mesma regra vale quando vier do Shinkai. */
+/* O link de anúncio (0190): a página pública carros.html, com a loja e, se for de um carro só, o carro. */
+const linkAnuncio = (id) => {
+  const qs = new URLSearchParams({ ...(LOJA.slug ? { f: LOJA.slug } : {}), ...(id ? { carro: id } : {}) }).toString();
+  return `${location.origin}/carros.html${qs ? `?${qs}` : ""}`;
+};
 const ORIGEM_PART = { estoque: ["Pátio", C.verde, "#E6F4EC"], consignado: ["Consignado", "#1D5FA8", "#E7F0FB"], outro: ["Fora do estoque", C.roxo, C.roxoFraco] };
 const copiarPart = async (t) => { try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; } };
 const anoPart = (c) => (c.ano_fabricacao && c.ano_modelo && c.ano_fabricacao !== c.ano_modelo ? `${c.ano_fabricacao}/${c.ano_modelo}` : String(c.ano_modelo || c.ano_fabricacao || ""));
@@ -33229,11 +33234,45 @@ function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
         <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
           <button onClick={() => aoFicha(c)} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>Passar ficha</button>
           <button onClick={async () => { if (await copiarPart(textoAnuncioPart(c))) { setCopiado(true); setTimeout(() => setCopiado(false), 1800); } }}
-            className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado ? "copiado ✓" : "Copiar anúncio"}</button>
+            className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado === true ? "copiado ✓" : "Copiar anúncio"}</button>
           {c.veiculo_id && <button onClick={abrirFotos} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Fotos</button>}
+          {c.preco != null && <button onClick={async () => { if (await copiarPart(linkAnuncio(c.id))) { setCopiado("link"); setTimeout(() => setCopiado(false), 1800); } }}
+            className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado === "link" ? "link copiado ✓" : "Link do anúncio"}</button>}
         </div>
       </div>
       {fotos && <GaleriaFotos fotos={fotos} inicio={0} base={c.placa || "carro"} aoFechar={() => setFotos(null)} />}
+    </div>
+  );
+}
+
+/* O link da página de anúncio, para o tráfego pago (0190). Só aparecem lá os carros com preço particular; a campanha
+ * vai no utm do link, e quem pede contato pela página entra no CRM com ela. */
+function LinkAnuncio({ comPreco }) {
+  const [aberto, setAberto] = useState(false);
+  const [campanha, setCampanha] = useState("");
+  const [origem, setOrigem] = useState("facebook");
+  const [ok, setOk] = useState(false);
+  const base = linkAnuncio();
+  const link = campanha.trim() ? `${base}${base.indexOf("?") >= 0 ? "&" : "?"}${new URLSearchParams({ utm_source: origem, utm_medium: "pago", utm_campaign: campanha.trim() }).toString()}` : base;
+  return (
+    <div className="relative ml-auto">
+      <button onClick={() => setAberto(!aberto)} className="rounded-lg border px-3 py-1.5 text-[13px] font-semibold" style={{ borderColor: C.roxo, color: C.roxo, background: "#fff" }}>Link do anúncio</button>
+      {aberto && (
+        <div className="absolute right-0 z-30 mt-1 w-[340px] max-w-[90vw] rounded-xl border bg-white p-3 text-[13px] shadow-lg" style={{ borderColor: C.line }}>
+          <div className="font-bold">Página para anunciar</div>
+          <p className="mt-1" style={{ color: C.mute }}>Mostra os {comPreco} carro{comPreco === 1 ? "" : "s"} com preço particular (os "a definir" ficam de fora), com fotos e o botão do WhatsApp da venda a particular.</p>
+          <div className="mt-2 grid grid-cols-[1fr_1.4fr] gap-1.5">
+            <select className="rounded-md border px-2 py-1 outline-none" style={inputSty} value={origem} onChange={(e) => setOrigem(e.target.value)}>
+              {["facebook", "instagram", "google", "tiktok", "whatsapp", "outro"].map((o) => <option key={o}>{o}</option>)}</select>
+            <input className="rounded-md border px-2 py-1 outline-none" style={inputSty} placeholder="nome da campanha (opcional)" value={campanha} onChange={(e) => setCampanha(e.target.value)} />
+          </div>
+          <div className="mt-2 break-all rounded-md p-2 text-[12px]" style={{ background: C.bg, fontFamily: F.mono }}>{link}</div>
+          <div className="mt-2 flex gap-2">
+            <button onClick={async () => { if (await copiarPart(link)) { setOk(true); setTimeout(() => setOk(false), 1800); } }} className="rounded-md px-3 py-1 font-semibold" style={{ background: C.roxo, color: "#fff" }}>{ok ? "copiado ✓" : "Copiar"}</button>
+            <a href={link} target="_blank" rel="noopener" className="rounded-md border px-3 py-1" style={{ borderColor: C.line }}>Abrir</a>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -33263,6 +33302,7 @@ function VitrineParticular({ dados, recarregar, aoFicha }) {
         </select>
         {!!nSem && <label className="flex items-center gap-1 text-[13px]"><input type="checkbox" checked={semPreco} onChange={(e) => setSemPreco(e.target.checked)} /> só os sem preço ({nSem})</label>}
         <span className="text-[12.5px]" style={{ color: C.mute }}>{vis.length} carro{vis.length === 1 ? "" : "s"}</span>
+        <LinkAnuncio comPreco={carros.filter((c) => c.preco != null).length} />
       </div>
       {!vis.length ? <div className="rounded-xl border p-6 text-center text-[13.5px]" style={{ borderColor: C.line, background: "#fff", color: C.mute }}>Nenhum carro aqui.</div> : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">

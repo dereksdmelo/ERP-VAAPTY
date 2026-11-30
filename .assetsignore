@@ -24,6 +24,8 @@
 !dut.html
 # O "Trabalhe conosco" do RH (0174): candidatura, currículo e teste DISC, sem login.
 !trabalhe.html
+# O link de anúncio dos carros particulares (0190): pública, sem login, só o que vai num anúncio.
+!carros.html
 # A tela da sala (0121): pública como assinar.html, pela chave no fragmento.
 !tv.html
 !testemunhais.json
