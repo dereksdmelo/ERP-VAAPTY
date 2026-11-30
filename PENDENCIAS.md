@@ -87,6 +87,14 @@ quem manda é a pessoa.
 
 ## Esperando terceiro
 
+### Venda a particular no Shinkai (decisão 81)
+
+O ERP já manda `venda_particular` e `preco_particular` no carro do pátio. Falta o Mateus: ler os dois campos, mostrar a
+vitrine ao vendedor dentro do Shinkai (pátio + aprovados de fora do estoque, que hoje só existem no ERP), e devolver o
+preço mudado lá — de preferência chamando `particular_preco(p_estoque, p_vitrine, p_preco, 'shinkai')`, que confere o
+"maior que o de lojista". Também falta, aqui: a venda a particular fechada (contrato PF, rentabilidade), o acerto do
+consignado vendido e a comissão do vendedor.
+
 ### API da tabela AutoAvaliar
 **Derek está em conversa com eles.**
 

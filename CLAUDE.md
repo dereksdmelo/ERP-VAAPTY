@@ -7228,3 +7228,42 @@ Vagas, Divulgar e buscar, Banco de talentos e Retenção (`TelaRH aba=`).
 - **O "Divulgar e buscar" é por vaga** (o Derek: *"não parece estar funcionando bem"* — eram seis links cortados e
   iguais na tela). Escolhe-se a vaga; o link aparece inteiro; cada canal (WhatsApp, Instagram, Facebook, LinkedIn,
   sites de vagas) tem o texto pronto com o link próprio e o botão que abre onde publicar.
+
+### 81. Venda a particular: o vendedor, a vitrine e a ficha (0186)
+
+O Derek, em 30/11/2026: um cargo novo, **VENDEDOR**, que vende a pessoa física; todos os carros do estoque à venda
+para particular, com preço próprio (editável no ERP e no Shinkai); os carros fora do estoque — consignado primeiro —
+só com aprovação e preço do gerente; e "passar ficha" ao correspondente bancário. Escolhas dele no mesmo dia: o
+vendedor trabalha no ERP **e** no Shinkai; a ficha vai por **WhatsApp**; o preço particular é **sempre maior** que o
+de lojista; carro do pátio sem preço aparece como **"preço a definir"**.
+
+- **O papel é `vendedor`** (enum da 0004), comparado como texto nas funções (`e_vendedor()`): valor novo de enum não
+  se usa na transação em que nasce. Ele vê só o Meu dia e a área **Venda a particular** (`destinosPara`), e abre
+  nela; na Equipe é o setor "Venda a particular".
+- **O banco barra o vendedor** (`fora_vendedor`, restritiva, em atendimento, estoque, custo, comprador, check list,
+  documento, anexo, proposta, lead e conversas): ele não lê custo, margem, dono do consignado nem CPF de quem vendeu.
+  A vitrine chega a ele por `particular_vitrine()`, que devolve só o que se mostra ao cliente — e o preço de lojista
+  só para quem não é vendedor. As fotos continuam abertas (o `foto` não tem a regra). Conferido em 30/11/2026 com um
+  vendedor simulado numa transação desfeita: 0 atendimentos, 0 estoque, 0 custo, 0 mensagens, 30 carros na vitrine
+  sem preço de lojista; a lista de atendimentos do gerente seguiu em ~30 ms. **Tabela nova com dado de cliente ou de
+  custo entra na lista do `fora_vendedor`.**
+- **O preço particular** é `estoque.preco_particular` (histórico em `precos_particular`: de, para, em, por, origem
+  erp|shinkai) para o pátio, e `vitrine_particular.preco` para o de fora. Muda **só** por `particular_preco()`, que
+  recusa valor menor ou igual ao de lojista (`preco_pedido`; fora do estoque, o `preco_pedido`/`valor_por` da ficha) —
+  a regra mora no banco para valer também quando o Shinkai mudar o preço. Muda: o gerente sempre; o vendedor no carro
+  do pátio.
+- **Fora do estoque** (`vitrine_particular`, um por atendimento): o gerente procura (vazio = os consignados) e põe;
+  com preço, já entra aprovado; sem, fica pendente. Aprovar exige preço; recusar e tirar pedem o motivo.
+- **A ficha de financiamento** (`ficha_financiamento`, `_doc`): carro, valor, entrada, prazo, o comprador em `dados`
+  (nome, CPF validado, nascimento, mãe, endereço com o CEP, profissão, renda…) e os documentos (CNH, comprovante de
+  residência e de renda, em `documentos-veiculo/financiamento/`, pela ordem da decisão 9). Só quem fez e o gerente a
+  leem. **Só sai com o consentimento do cliente gravado** (hora e frase, `CONSENTIMENTO_FICHA`) e com o correspondente
+  cadastrado (`config_loja.correspondente_*`, o gerente edita em Fichas). Sai pelo número do adm
+  (`mandarPeloAdm`): o texto e depois cada documento; o andamento (em análise, aprovada, recusada, banco, resposta)
+  se marca na ficha.
+- **No Shinkai**: o carro do pátio enviado leva `venda_particular: true` e `preco_particular`. **São campos novos para
+  o Mateus** — até a API dele ler, são ignorados lá (decisão 46). A tela do vendedor no Shinkai, os carros de fora do
+  estoque lá e a volta do preço mudado no Shinkai (que deve chamar `particular_preco(..., 'shinkai')`) são a fase 2,
+  dele.
+- **Ainda não existe**: a venda a particular fechada no ERP (comprador pessoa física, contrato próprio,
+  rentabilidade), o acerto do consignado vendido (o dinheiro é do dono) e a comissão do vendedor no combinado.

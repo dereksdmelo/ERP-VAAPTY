@@ -1170,6 +1170,223 @@ async function dutFila(req, res, tok) {
   return res.status(400).json({ erro: "Requisição inválida." });
 }
 
+/* ==================================================================
+ * A FICHA DE FINANCIAMENTO (0186, 30/11/2026)
+ *
+ * O Derek: "um modo de passar ficha, que já vai mandar os dados completos pro nosso correspondente bancário passar
+ * ficha no banco". Por WhatsApp (escolha dele), pelo número do adm, para o correspondente da `config_loja`. É dado de
+ * crédito de cliente (CPF, renda, mãe): só quem fez a ficha e o gerente a leem (RLS da 0186), e ela só sai com o
+ * consentimento do cliente gravado — com a hora e a frase que ele ouviu.
+ *
+ *   GET                   as fichas (do vendedor; o gerente vê todas)
+ *   GET   ?id=            uma ficha, com os documentos
+ *   POST                  cria   { estoque_id?, vitrine_id?, carro, placa, valor_veiculo, entrada, prazo_meses, dados }
+ *   PATCH ?id=            corrige os mesmos campos, ou { estado, banco, resultado_obs } — o andamento no banco
+ *   POST  ?id=&acao=consentir   grava o aceite do cliente
+ *   POST  ?id=&acao=enviar      manda ao correspondente (texto + documentos)
+ * ================================================================== */
+const CONSENTIMENTO_FICHA = "Autorizo a Vaapty a enviar meus dados pessoais, de renda e os documentos que entreguei a um " +
+  "correspondente bancário e às instituições financeiras parceiras, para análise de crédito e financiamento do veículo.";
+const CAMPOS_FICHA = ["nome", "cpf", "rg", "nascimento", "mae", "estado_civil", "telefone", "email", "cep", "endereco", "numero",
+  "complemento", "bairro", "cidade", "uf", "tempo_residencia", "moradia", "profissao", "empresa", "admissao", "renda", "tipo_renda",
+  "outras_rendas", "cnh", "obs"];
+const OBRIGATORIOS_FICHA = [["nome", "nome completo"], ["cpf", "CPF"], ["nascimento", "data de nascimento"], ["mae", "nome da mãe"],
+  ["telefone", "telefone"], ["cep", "CEP"], ["endereco", "endereço"], ["numero", "número"], ["bairro", "bairro"], ["cidade", "cidade"],
+  ["uf", "UF"], ["profissao", "profissão"], ["renda", "renda mensal"]];
+const ESTADOS_FICHA = ["rascunho", "enviada", "em_analise", "aprovada", "recusada", "cancelada"];
+const cpfValido = (v) => {
+  const d = String(v || "").replace(/\D/g, "");
+  if (d.length !== 11 || /^(\d)\1+$/.test(d)) return false;
+  const dig = (n) => { let s = 0; for (let i = 0; i < n; i++) s += Number(d[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dig(9) === Number(d[9]) && dig(10) === Number(d[10]);
+};
+const numFicha = (v) => {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  let s = String(v).replace(/[^\d.,-]/g, "");
+  if (s.indexOf(",") >= 0) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+};
+const rsFicha = (v) => (v == null ? "—" : `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const limparDados = (d) => {
+  const o = {};
+  CAMPOS_FICHA.forEach((k) => { const v = d && d[k]; if (v !== undefined && v !== null && String(v).trim() !== "") o[k] = String(v).trim().slice(0, 400); });
+  return o;
+};
+const faltaNaFicha = (f) => {
+  const d = f.dados || {};
+  const falta = OBRIGATORIOS_FICHA.filter(([k]) => !d[k]).map(([, r]) => r);
+  if (d.cpf && !cpfValido(d.cpf)) falta.push("CPF válido");
+  if (!f.carro) falta.push("o carro");
+  if (f.valor_veiculo == null) falta.push("valor do carro");
+  if (!f.prazo_meses) falta.push("prazo");
+  return falta;
+};
+function textoDaFicha(f) {
+  const d = f.dados || {};
+  const fin = f.valor_veiculo != null ? Math.max(0, Number(f.valor_veiculo) - Number(f.entrada || 0)) : null;
+  const l = (r, v) => (v ? `${r}: ${v}` : null);
+  return [
+    "*FICHA DE FINANCIAMENTO*",
+    `Ficha ${String(f.id).slice(0, 8).toUpperCase()}`,
+    "",
+    "*Veículo*",
+    l("Carro", f.carro), l("Placa", f.placa),
+    `Valor: ${rsFicha(f.valor_veiculo)}`, `Entrada: ${rsFicha(f.entrada || 0)}`, `A financiar: ${rsFicha(fin)}`,
+    l("Prazo", f.prazo_meses ? `${f.prazo_meses} meses` : ""),
+    "",
+    "*Comprador*",
+    l("Nome", d.nome), l("CPF", d.cpf), l("RG", d.rg), l("Nascimento", d.nascimento), l("Mãe", d.mae),
+    l("Estado civil", d.estado_civil), l("Telefone", d.telefone), l("E-mail", d.email), l("CNH", d.cnh),
+    "",
+    "*Endereço*",
+    [d.endereco, d.numero, d.complemento].filter(Boolean).join(", ") || null,
+    [d.bairro, d.cidade && d.uf ? `${d.cidade}/${d.uf}` : d.cidade, d.cep ? `CEP ${d.cep}` : ""].filter(Boolean).join(" · ") || null,
+    l("Mora há", d.tempo_residencia), l("Moradia", d.moradia),
+    "",
+    "*Renda*",
+    l("Profissão", d.profissao), l("Empresa", d.empresa), l("Admissão", d.admissao), l("Tipo", d.tipo_renda),
+    l("Renda mensal", d.renda ? rsFicha(numFicha(d.renda)) : ""), l("Outras rendas", d.outras_rendas),
+    d.obs ? `\nObs.: ${d.obs}` : null,
+    "",
+    l("Vendedor", f.vendedor_nome),
+    f.consentimento_em ? "Cliente autorizou o envio dos dados para análise de crédito." : null,
+  ].filter((x) => x !== null).join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+async function fichaFinanciamento(req, res, tok) {
+  const eu = await quemSou(tok);
+  if (!eu) return res.status(403).json({ erro: "Sem acesso." });
+  const RF = `${URL_BASE}/rest/v1/ficha_financiamento`;
+  const id = String(req.query.id || "");
+  const acao = String(req.query.acao || "");
+  const umaFicha = async () => umaLinha(await banco(`${RF}?select=*&id=eq.${id}&limit=1`, { headers: cabecalhos(tok) }));
+  const historico = (f, o) => (Array.isArray(f.historico) ? f.historico : []).concat([{ ...o, em: new Date().toISOString(), por: eu.id, por_nome: eu.nome || null }]);
+
+  if (req.method === "GET") {
+    if (id) {
+      if (!RX_UUID.test(id)) return res.status(400).json({ erro: "id inválido." });
+      const f = await umaFicha();
+      if (!f) return res.status(404).json({ erro: "Ficha não encontrada." });
+      let docs = [];
+      try { docs = await require("./foto.js").docsDaFicha(tok, id); } catch (e) {}
+      const cfg = umaLinha(await banco(`${URL_BASE}/rest/v1/config_loja?select=correspondente_nome,correspondente_whats&limit=1`, { headers: cabecalhos(tok) }).catch(() => [])) || {};
+      return res.status(200).json({ ficha: f, docs, falta: faltaNaFicha(f), consentimento: CONSENTIMENTO_FICHA, correspondente: cfg });
+    }
+    const lista = await banco(`${RF}?select=id,carro,placa,valor_veiculo,entrada,prazo_meses,estado,banco,vendedor_nome,enviada_em,criado_em,atualizado_em,dados->>nome&order=criado_em.desc&limit=200`,
+      { headers: cabecalhos(tok) }) || [];
+    const cfg = umaLinha(await banco(`${URL_BASE}/rest/v1/config_loja?select=correspondente_nome,correspondente_whats&limit=1`, { headers: cabecalhos(tok) }).catch(() => [])) || {};
+    return res.status(200).json({ fichas: lista, correspondente: cfg, eu: { gerente: eu.gerente } });
+  }
+
+  const c = (await lerCorpo(req)) || {};
+
+  // O correspondente (nome e WhatsApp) é configuração da loja, do gerente.
+  if (req.method === "PATCH" && acao === "correspondente") {
+    if (!eu.gerente) return res.status(403).json({ erro: "Só o gerente muda o correspondente." });
+    const fone = String(c.correspondente_whats || "").replace(/\D/g, "");
+    if (fone && fone.length < 10) return res.status(400).json({ erro: "WhatsApp com DDD." });
+    const r = await banco(`${URL_BASE}/rest/v1/config_loja?id=gt.0`, {
+      method: "PATCH", headers: json(tok, { Prefer: "return=representation" }),
+      body: JSON.stringify({ correspondente_nome: String(c.correspondente_nome || "").trim() || null, correspondente_whats: fone || null }),
+    });
+    if (!(Array.isArray(r) && r.length)) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true });
+  }
+
+  const camposDaFicha = () => {
+    const o = {};
+    if (c.estoque_id !== undefined) o.estoque_id = RX_UUID.test(String(c.estoque_id || "")) ? c.estoque_id : null;
+    if (c.vitrine_id !== undefined) o.vitrine_id = RX_UUID.test(String(c.vitrine_id || "")) ? c.vitrine_id : null;
+    if (c.carro !== undefined) o.carro = String(c.carro || "").trim().slice(0, 200) || null;
+    if (c.placa !== undefined) o.placa = String(c.placa || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 8) || null;
+    if (c.valor_veiculo !== undefined) o.valor_veiculo = numFicha(c.valor_veiculo);
+    if (c.entrada !== undefined) o.entrada = numFicha(c.entrada);
+    if (c.prazo_meses !== undefined) { const n = Math.trunc(Number(c.prazo_meses)); o.prazo_meses = n > 0 && n <= 120 ? n : null; }
+    if (c.dados !== undefined) o.dados = limparDados(c.dados);
+    return o;
+  };
+
+  if (req.method === "POST" && !id) {
+    const linha = { ...camposDaFicha(), vendedor_id: eu.id, vendedor_nome: eu.nome || null, estado: "rascunho" };
+    linha.historico = [{ estado: "rascunho", em: new Date().toISOString(), por: eu.id, por_nome: eu.nome || null }];
+    const r = await banco(RF, { method: "POST", headers: json(tok, { Prefer: "return=representation" }), body: JSON.stringify(linha) });
+    const f = umaLinha(r);
+    if (!f) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true, ficha: f });
+  }
+
+  if (!RX_UUID.test(id)) return res.status(400).json({ erro: "id inválido." });
+  const f = await umaFicha();
+  if (!f) return res.status(404).json({ erro: "Ficha não encontrada." });
+  const gravar = async (mud) => {
+    const r = await banco(`${RF}?id=eq.${id}`, { method: "PATCH", headers: json(tok, { Prefer: "return=representation" }),
+      body: JSON.stringify({ ...mud, atualizado_em: new Date().toISOString() }) });
+    return umaLinha(r);
+  };
+
+  if (req.method === "PATCH") {
+    const mud = camposDaFicha();
+    if (c.estado !== undefined) {
+      if (ESTADOS_FICHA.indexOf(String(c.estado)) < 0) return res.status(400).json({ erro: "Estado inválido." });
+      if (c.estado !== f.estado) mud.estado = c.estado;
+    }
+    if (c.banco !== undefined) mud.banco = String(c.banco || "").trim().slice(0, 120) || null;
+    if (c.resultado_obs !== undefined) mud.resultado_obs = String(c.resultado_obs || "").trim().slice(0, 2000) || null;
+    // Mudou um dado do comprador depois do aceite: o aceite continua (é do cliente, não do texto), mas fica no histórico.
+    if (mud.estado || mud.banco !== undefined) mud.historico = historico(f, { estado: mud.estado || f.estado, banco: mud.banco, obs: mud.resultado_obs || undefined });
+    const g = await gravar(mud);
+    if (!g) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true, ficha: g, falta: faltaNaFicha(g) });
+  }
+
+  if (req.method === "POST" && acao === "consentir") {
+    const g = await gravar({ consentimento_em: c.desfazer ? null : new Date().toISOString(), consentimento_texto: c.desfazer ? null : CONSENTIMENTO_FICHA,
+      historico: historico(f, { consentimento: !c.desfazer }) });
+    if (!g) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true, ficha: g });
+  }
+
+  if (req.method === "POST" && acao === "enviar") {
+    const falta = faltaNaFicha(f);
+    if (falta.length) return res.status(409).json({ erro: `Falta: ${falta.join(", ")}.`, falta });
+    if (!f.consentimento_em) return res.status(409).json({ erro: "Falta a autorização do cliente para enviar os dados." });
+    const cfg = umaLinha(await banco(`${URL_BASE}/rest/v1/config_loja?select=correspondente_nome,correspondente_whats&limit=1`, { headers: cabecalhos(tok) })) || {};
+    const fone = String(cfg.correspondente_whats || "").replace(/\D/g, "");
+    if (fone.length < 10) return res.status(409).json({ erro: "O WhatsApp do correspondente bancário não está cadastrado (o gerente cadastra em Venda a particular → Fichas)." });
+    const txt = textoDaFicha(f);
+    const r = await mandarPeloAdm(req, tok, fone, { type: "text", text: { body: txt } }, txt);
+    if (!r.enviado) {
+      await gravar({ envio_erro: String(r.erro || "falhou").replace("o lojista", "o correspondente") });
+      return res.status(502).json({ erro: `Não foi: ${String(r.erro || "falhou").replace("o lojista", "o correspondente")}.` });
+    }
+    const docs = [];
+    let docsDaFicha = [];
+    try { docsDaFicha = await require("./foto.js").docsDaFicha(tok, id); } catch (e) {}
+    for (const d of docsDaFicha) {
+      if (!d.url) { docs.push({ nome: d.nome, enviado: false, erro: "sem link" }); continue; }
+      const leg = `${d.rotulo || "Documento"} · ${(f.dados && f.dados.nome) || ""}`.trim();
+      const conteudo = /^image\//.test(d.tipo || "")
+        ? { type: "image", image: { link: d.url, caption: leg } }
+        : { type: "document", document: { link: d.url, filename: d.nome || "documento.pdf", mime_type: d.tipo || "application/pdf", caption: leg } };
+      const x = await mandarPeloAdm(req, tok, fone, conteudo, leg);
+      docs.push({ nome: d.nome, enviado: !!x.enviado, erro: x.erro || null });
+    }
+    const falhou = docs.filter((d) => !d.enviado);
+    const g = await gravar({
+      estado: f.estado === "rascunho" ? "enviada" : f.estado, enviada_em: new Date().toISOString(),
+      enviada_para: `${cfg.correspondente_nome || "Correspondente"} · ${fone}`,
+      envio_erro: falhou.length ? `${falhou.length} documento(s) não foram` : null,
+      historico: historico(f, { estado: "enviada", para: fone, docs: docs.length, falharam: falhou.length }),
+    });
+    return res.status(200).json({ ok: true, ficha: g, docs, canal: r.canal });
+  }
+
+  return res.status(400).json({ erro: "Ação desconhecida." });
+}
+
 module.exports = async function handler(req, res) {
   if (!URL_BASE || !ANON) {
     return res.status(500).json({ erro: "SUPABASE_URL ou SUPABASE_ANON_KEY não configurados." });
@@ -1206,6 +1423,10 @@ module.exports = async function handler(req, res) {
   }
   if (String(req.query.recurso || "") === "doc-exigido") {
     try { return await docExigido(req, res, tok); }
+    catch (e) { return res.status(e.status || 502).json({ erro: e.message || "Falhou." }); }
+  }
+  if (String(req.query.recurso || "") === "ficha") {
+    try { return await fichaFinanciamento(req, res, tok); }
     catch (e) { return res.status(e.status || 502).json({ erro: e.message || "Falhou." }); }
   }
   if (String(req.query.recurso || "") === "esteira") {

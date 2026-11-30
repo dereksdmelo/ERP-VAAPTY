@@ -295,7 +295,7 @@ async function negociadores(req, res, tok) {
 // Os valores do enum `papel_usuario` (0004), não os do cadastro de
 // negociadores: lá `prospeccao` existe, aqui o valor é `pre_venda`.
 // Mandar um valor fora do enum faz o Postgres recusar o update inteiro.
-const PAPEIS_PERFIL = ["pre_venda", "negociador", "gerente", "prep"];
+const PAPEIS_PERFIL = ["pre_venda", "negociador", "gerente", "prep", "vendedor"];  // vendedor: venda a particular (0186)
 
 /**
  * Acessos (quem entra no sistema).

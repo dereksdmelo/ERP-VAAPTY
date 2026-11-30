@@ -1017,7 +1017,131 @@ async function comprador(req, res, tok) {
 
 /* ------------------ handler ------------------ */
 
-const RECURSOS = { estoque, custo, comprador };
+/* ------------------ venda a particular (0186) ------------------
+ *
+ * A vitrine do vendedor: os carros do pátio (preço particular ou "a definir") e os de fora do estoque que o gerente
+ * aprovou — consignado primeiro. O vendedor não lê atendimento nem estoque (fora_vendedor, 0186): a lista vem de
+ * `particular_vitrine()`, só com o que se mostra ao cliente, e o preço muda por `particular_preco()`, que confere o
+ * "sempre maior que o de lojista" no banco — a mesma regra vale quando o Shinkai mudar o preço.
+ *
+ *   GET                         a vitrine (para o gerente, também os pendentes e os recusados)
+ *   GET   ?acao=candidatos&q=   atendimentos que podem entrar (gerente): os consignados sem vitrine, ou a busca
+ *   PATCH ?acao=preco           { estoque_id | vitrine_id, preco }
+ *   POST  ?acao=propor          { atendimento_id, preco?, obs? }   — o gerente aprova junto se mandar o preço
+ *   PATCH ?acao=decidir&id=     { estado: aprovado | recusado | retirado, preco?, motivo? }   — gerente
+ */
+function donoDoToken(tok) {
+  try {
+    const meio = String(tok).replace(/^Bearer\s+/, "").split(".")[1];
+    return meio ? JSON.parse(Buffer.from(meio.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")).sub || null : null;
+  } catch (e) { return null; }
+}
+async function perfilDoToken(tok) {
+  const id = donoDoToken(tok);
+  if (!id || !RX_ID.test(id)) return null;
+  const r = await supa(`${base("perfil")}?select=id,nome,papel&id=eq.${id}&limit=1`, { headers: cabecalhos(tok) });
+  return (Array.isArray(r) && r[0]) || null;
+}
+async function rpc(tok, nome, corpo) {
+  return supa(`${URL_BASE}/rest/v1/rpc/${nome}`, { method: "POST", headers: cabecalhos(tok), body: JSON.stringify(corpo || {}) });
+}
+
+async function particular(req, res, tok) {
+  const eu = await perfilDoToken(tok);
+  if (!eu) return res.status(403).json({ erro: "Sem acesso." });
+  const gerente = eu.papel === "gerente";
+  const acao = String(req.query.acao || "");
+
+  if (req.method === "GET" && !acao) {
+    const lista = await rpc(tok, "particular_vitrine", {});
+    return res.status(200).json({ carros: Array.isArray(lista) ? lista : [], eu: { papel: eu.papel, gerente, nome: eu.nome } });
+  }
+
+  if (req.method === "GET" && acao === "candidatos") {
+    if (!gerente) return res.status(403).json({ erro: "Só o gerente põe carro de fora do estoque na vitrine." });
+    const q = String(req.query.q || "").replace(/[,()*%]/g, " ").trim();
+    const ja = await supa(`${base("vitrine_particular")}?select=atendimento_id`, { headers: cabecalhos(tok) }) || [];
+    const fora = new Set(ja.map((x) => x.atendimento_id));
+    let filtro = "&status=eq.consignado";
+    if (q) {
+      const t = encodeURIComponent(`*${q}*`);
+      filtro = `&or=(cliente_nome.ilike.${t},carro_descricao.ilike.${t},negociador_nome.ilike.${t})`;
+    }
+    let lista = await supa(`${base("atendimento")}?select=id,cliente_nome,carro_descricao,status,negociador_nome,consignado_valor,consignado_ate,criado_em,` +
+      `veiculo(placa,marca_modelo,ano_modelo,fipe_valor,preco_pedido,valor_por)${filtro}&order=criado_em.desc&limit=40`, { headers: cabecalhos(tok) }) || [];
+    if (q && !lista.length && /^[a-z]{3}-?[0-9][a-z0-9][0-9]{2}$/i.test(q)) {
+      const vs = await supa(`${base("veiculo")}?select=atendimento_id&placa=eq.${q.replace("-", "").toUpperCase()}&atendimento_id=not.is.null&limit=5`, { headers: cabecalhos(tok) }) || [];
+      const ids = vs.map((v) => v.atendimento_id).filter(Boolean);
+      if (ids.length) lista = await supa(`${base("atendimento")}?select=id,cliente_nome,carro_descricao,status,negociador_nome,consignado_valor,consignado_ate,criado_em,` +
+        `veiculo(placa,marca_modelo,ano_modelo,fipe_valor,preco_pedido,valor_por)&id=in.(${ids.join(",")})`, { headers: cabecalhos(tok) }) || [];
+    }
+    return res.status(200).json({ candidatos: lista.filter((a) => !fora.has(a.id)) });
+  }
+
+  const c = (await corpoDe(req)) || {};
+
+  if (req.method === "PATCH" && acao === "preco") {
+    const eid = RX_ID.test(String(c.estoque_id || "")) ? c.estoque_id : null;
+    const vid = RX_ID.test(String(c.vitrine_id || "")) ? c.vitrine_id : null;
+    const preco = c.preco === null || c.preco === "" ? null : decimal(c.preco);
+    const r = await rpc(tok, "particular_preco", { p_estoque: eid, p_vitrine: vid, p_preco: preco, p_origem: "erp" });
+    if (!r || !r.ok) return res.status(409).json({ erro: (r && r.erro) || "Não consegui gravar o preço.", lojista: r && r.lojista });
+    return res.status(200).json(r);
+  }
+
+  if (req.method === "POST" && acao === "propor") {
+    const aid = String(c.atendimento_id || "");
+    if (!RX_ID.test(aid)) return res.status(400).json({ erro: "Diga o atendimento." });
+    const preco = c.preco === null || c.preco === "" || c.preco === undefined ? null : decimal(c.preco);
+    const linha = {
+      atendimento_id: aid, estado: "pendente", obs: texto(c.obs),
+      proposto_por: eu.id, proposto_por_nome: eu.nome || null,
+    };
+    const criado = await supa(`${base("vitrine_particular")}`, {
+      method: "POST", headers: cabecalhos(tok, { Prefer: "return=representation" }), body: JSON.stringify(linha),
+    }).catch((e) => { if (/duplicate|23505/.test(String(e.message))) { const x = new Error("Este carro já está na vitrine (ou pendente)."); x.status = 409; throw x; } throw e; });
+    const v = Array.isArray(criado) ? criado[0] : criado;
+    if (!v) return res.status(403).json({ erro: "A regra do banco recusou." });
+    if (gerente && preco != null) {
+      const r = await rpc(tok, "particular_preco", { p_estoque: null, p_vitrine: v.id, p_preco: preco, p_origem: "erp" });
+      if (!r || !r.ok) {
+        await supa(`${base("vitrine_particular")}?id=eq.${v.id}`, { method: "DELETE", headers: cabecalhos(tok) }).catch(() => null);
+        return res.status(409).json({ erro: (r && r.erro) || "Preço recusado.", lojista: r && r.lojista });
+      }
+      await supa(`${base("vitrine_particular")}?id=eq.${v.id}`, {
+        method: "PATCH", headers: cabecalhos(tok),
+        body: JSON.stringify({ estado: "aprovado", aprovado_por: eu.id, aprovado_por_nome: eu.nome || null, aprovado_em: new Date().toISOString() }),
+      });
+    }
+    return res.status(200).json({ ok: true, id: v.id });
+  }
+
+  if (req.method === "PATCH" && acao === "decidir") {
+    if (!gerente) return res.status(403).json({ erro: "Só o gerente aprova carro de fora do estoque." });
+    const id = String(req.query.id || "");
+    if (!RX_ID.test(id)) return res.status(400).json({ erro: "id inválido." });
+    const estado = String(c.estado || "");
+    if (["aprovado", "recusado", "retirado", "pendente"].indexOf(estado) < 0) return res.status(400).json({ erro: "Estado inválido." });
+    if (c.preco !== undefined) {
+      const r = await rpc(tok, "particular_preco", { p_estoque: null, p_vitrine: id, p_preco: c.preco === null || c.preco === "" ? null : decimal(c.preco), p_origem: "erp" });
+      if (!r || !r.ok) return res.status(409).json({ erro: (r && r.erro) || "Preço recusado.", lojista: r && r.lojista });
+    }
+    if (estado === "aprovado") {
+      const atual = ((await supa(`${base("vitrine_particular")}?select=preco&id=eq.${id}`, { headers: cabecalhos(tok) })) || [])[0];
+      if (!atual || atual.preco == null) return res.status(409).json({ erro: "Para aprovar, defina o preço para particular." });
+    }
+    if ((estado === "recusado" || estado === "retirado") && !texto(c.motivo)) return res.status(400).json({ erro: "Diga o motivo." });
+    const mud = { estado, motivo: texto(c.motivo), atualizado_em: new Date().toISOString() };
+    if (estado === "aprovado") Object.assign(mud, { aprovado_por: eu.id, aprovado_por_nome: eu.nome || null, aprovado_em: new Date().toISOString(), motivo: null });
+    const r = await supa(`${base("vitrine_particular")}?id=eq.${id}`, { method: "PATCH", headers: cabecalhos(tok, { Prefer: "return=representation" }), body: JSON.stringify(mud) });
+    if (!(Array.isArray(r) && r.length)) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true });
+  }
+
+  return res.status(400).json({ erro: "Ação desconhecida." });
+}
+
+const RECURSOS = { estoque, custo, comprador, particular };
 
 module.exports = async function handler(req, res) {
   if (!URL_BASE || !ANON) {

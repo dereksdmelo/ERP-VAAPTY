@@ -290,7 +290,7 @@ async function shinkai(req, res, tok) {
   let e = null, v = null;
   if (RX_UUID.test(eid)) {
     const achado = await banco(
-      `${REST("estoque")}?select=id,valor_compra,preco_pedido,negociador_nome,veiculo(${CAMPOS_V})&id=eq.${eid}&limit=1`,
+      `${REST("estoque")}?select=id,valor_compra,preco_pedido,preco_particular,negociador_nome,veiculo(${CAMPOS_V})&id=eq.${eid}&limit=1`,
       { headers: cabecalhos(tok) }
     );
     e = Array.isArray(achado) ? achado[0] : null;
@@ -400,6 +400,10 @@ async function shinkai(req, res, tok) {
       // separado saiu da tela; o `valor_por` entra como reserva para as fichas gravadas antes
       // disso, senão elas voltariam a chegar lá com pedida R$ 0 — o defeito que a 0053 corrigiu.
       pedida: numeroOuNulo(e ? (e.preco_pedido || e.valor_compra) : (v.preco_pedido || v.valor_por)) || undefined,
+      // VENDA A PARTICULAR (0186, 30/11/2026): o carro do pátio está à venda para pessoa física, com o preço dele —
+      // sempre maior que a pedida (o banco confere). Nulo é "preço a definir". **Campo novo para o Mateus**: até a
+      // API dele ler, é ignorado lá em silêncio (decisão 46) — por isso vai com nome próprio, não sob outro.
+      ...(e ? { venda_particular: true, preco_particular: numeroOuNulo(e.preco_particular) || undefined } : {}),
       // `leilao` e `sinistro` separados também, porque a documentação
       // diz que eles aceitam os dois formatos e o nosso é um só.
       leilao_sinistro: !!v.leilao_sinistro,
@@ -1316,6 +1320,74 @@ async function rhCurriculoPublico(req, res) {
   return res.status(200).json({ ok: true });
 }
 
+/* OS DOCUMENTOS DA FICHA DE FINANCIAMENTO (0186): CNH, comprovante de residência, holerite. A ordem é a da decisão 9:
+ * a ficha é LIDA com o token de quem pede (a RLS só a devolve a quem a fez e ao gerente) e só então a chave toca o
+ * bucket. Guardados em `documentos-veiculo/financiamento/<ficha>/`. */
+async function assinarDocs(caminhos) {
+  if (!caminhos.length) return {};
+  const r = await arquivos(`${STORAGE()}/object/sign/${BUCKET_DOC}`, {
+    method: "POST", headers: jsonArquivo(), body: JSON.stringify({ expiresIn: VALIDADE, paths: caminhos }),
+  });
+  const mapa = {};
+  (Array.isArray(r) ? r : []).forEach((x) => { const a = x && (x.signedURL || x.signedUrl); if (a) mapa[x.path] = a.charAt(0) === "/" ? `${STORAGE()}${a}` : a; });
+  return mapa;
+}
+async function docsDaFicha(tok, fichaId) {
+  if (!RX_UUID.test(String(fichaId || ""))) return [];
+  const f = await banco(`${REST("ficha_financiamento")}?select=id&id=eq.${fichaId}&limit=1`, { headers: cabecalhos(tok) });
+  if (!(Array.isArray(f) && f[0])) return [];
+  const ls = await banco(`${REST("ficha_financiamento_doc")}?select=id,caminho,nome,tipo,bytes,rotulo,criado_em&ficha_id=eq.${fichaId}&order=criado_em.asc`, { headers: cabecalhos(tok) });
+  const lista = Array.isArray(ls) ? ls : [];
+  const urls = await assinarDocs(lista.map((x) => x.caminho));
+  return lista.map((x) => ({ ...x, url: urls[x.caminho] || null }));
+}
+module.exports.docsDaFicha = docsDaFicha;
+
+async function fichaDocs(req, res, tok) {
+  if (req.method === "GET") {
+    return res.status(200).json({ docs: await docsDaFicha(tok, String(req.query.ficha_id || "")) });
+  }
+  if (req.method === "POST") {
+    const c = await lerJson(req);
+    if (!c) return res.status(400).json({ erro: "Corpo vazio ou fora do formato JSON." });
+    const fid = String(c.ficha_id || "");
+    if (!RX_UUID.test(fid)) return res.status(400).json({ erro: "ficha inválida." });
+    const tipo = String(c.tipo || "").split(";")[0].trim();
+    const ext = TIPOS_DOC[tipo];
+    if (!ext) return res.status(415).json({ erro: "Mande em PDF ou foto (JPG, PNG)." });
+    const buf = bytesDoCorpo(c);
+    if (!buf) return res.status(400).json({ erro: "Arquivo vazio." });
+    if (buf.length > MAX_DOC) return res.status(413).json({ erro: "O arquivo passa de 10 MB." });
+    const f = await banco(`${REST("ficha_financiamento")}?select=id&id=eq.${fid}&limit=1`, { headers: cabecalhos(tok) });
+    if (!(Array.isArray(f) && f[0])) return res.status(404).json({ erro: "Ficha não encontrada." });
+    const caminho = `financiamento/${fid}/${Date.now()}-${sufixo()}.${ext}`;
+    await arquivos(`${STORAGE()}/object/${BUCKET_DOC}/${paraURL(caminho)}`, {
+      method: "POST", headers: hArquivo({ "Content-Type": tipo, "Cache-Control": "3600", "x-upsert": "false" }), body: buf,
+    });
+    try {
+      const r = await banco(REST("ficha_financiamento_doc"), {
+        method: "POST", headers: cabecalhos(tok, { Prefer: "return=representation" }),
+        body: JSON.stringify({ ficha_id: fid, caminho, nome: String(c.nome || `documento.${ext}`).slice(0, 200), tipo, bytes: buf.length,
+          rotulo: String(c.rotulo || "").slice(0, 80) || null }),
+      });
+      if (!(Array.isArray(r) && r[0])) throw new Error("recusado");
+      return res.status(200).json({ ok: true, doc: r[0] });
+    } catch (e) { await apagarDoc(caminho); return res.status(403).json({ erro: "A regra do banco recusou o documento." }); }
+  }
+  if (req.method === "DELETE") {
+    const id = String(req.query.id || "");
+    if (!RX_UUID.test(id)) return res.status(400).json({ erro: "id inválido." });
+    const r = await banco(`${REST("ficha_financiamento_doc")}?select=caminho&id=eq.${id}&limit=1`, { headers: cabecalhos(tok) });
+    const d = Array.isArray(r) ? r[0] : null;
+    if (!d) return res.status(404).json({ erro: "Documento não encontrado." });
+    await apagarDoc(d.caminho);
+    await banco(`${REST("ficha_financiamento_doc")}?id=eq.${id}`, { method: "DELETE", headers: cabecalhos(tok) });
+    return res.status(200).json({ ok: true });
+  }
+  res.setHeader("Allow", "GET, POST, DELETE");
+  return res.status(405).json({ erro: "Use GET, POST ou DELETE." });
+}
+
 async function rhAnexos(req, res, tok) {
   const assinarDoc = async (caminhos) => {
     if (!caminhos.length) return {};
@@ -1928,6 +2000,10 @@ module.exports = async function handler(req, res) {
   if (String(req.query.recurso || "") === "empresa-anexo") {
     try { return await anexosEmpresa(req, res, tok); }
     catch (e) { return res.status(e.status || 500).json({ erro: limpar(e.message) || "Falha no documento." }); }
+  }
+  if (String(req.query.recurso || "") === "ficha-doc") {
+    try { return await fichaDocs(req, res, tok); }
+    catch (e) { return res.status(e.status || 502).json({ erro: "Não consegui guardar o documento." }); }
   }
   if (String(req.query.recurso || "") === "rh-anexo") {
     try { return await rhAnexos(req, res, tok); }

@@ -31448,6 +31448,7 @@ function TelaExtratoAvulso({ perfil }) {
 const AREAS = [
   ["prevendas",  "Pré-vendas",     "prevendas"],
   ["negociacao", "Negociação",     "atendimentos"],
+  ["particular", "Venda a particular", "estoque"],
   ["gestao",     "Gestão",         "painel"],
   ["marketing",  "Marketing",      "marketing"],
   ["financeiro", "Financeiro",     "financeiro"],
@@ -32965,6 +32966,16 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
 
 function destinosPara(perfil) {
   const gerente = !!(perfil && perfil.papel === "gerente");
+  /* VENDA A PARTICULAR (0186): o vendedor vê o dia dele e a área dele, e mais nada — não lê atendimento, estoque nem
+   * custo (o banco o barra, `fora_vendedor`). O gerente vê a área junto das outras. */
+  const PARTICULAR = [
+    { id: "part_vitrine", rot: "Vitrine", curto: "Vitrine", area: "particular", icone: "estoque", principal: true },
+    gerente ? { id: "part_fora", rot: "Carros fora do estoque", curto: "Fora", area: "particular", icone: "estoque" } : null,
+    { id: "part_fichas", rot: "Fichas de financiamento", curto: "Fichas", area: "particular", icone: "financeiro", principal: true },
+  ];
+  if (perfil && perfil.papel === "vendedor") {
+    return [{ id: "meudia", rot: "Meu dia", curto: "Meu dia", principal: true }, ...PARTICULAR].filter(Boolean);
+  }
   const adm = !!(perfil && (perfil.administrativo || gerente));
   // "Gestão" aqui é gerente ou administrativo — o mesmo que `e_adm()`
   // no banco.
@@ -33107,7 +33118,525 @@ function destinosPara(perfil) {
     adm ? { id: "adm_dut", rot: "DUT dos lojistas", curto: "DUT", area: "adm" } : null,
     adm ? { id: "adm_transf", rot: "Transferências", curto: "Transf.", area: "adm" } : null,
     adm ? { id: "adm_whats", rot: "WhatsApp do adm", curto: "WhatsApp", area: "adm" } : null,
+    ...(gerente ? PARTICULAR : []),
   ].filter(Boolean);
+}
+
+
+/* ===================== VENDA A PARTICULAR (0186, 30/11/2026) =====================
+ * O Derek: "um módulo de vendas para pessoas físicas… um cargo novo, de VENDEDOR… todos os carros que estão em
+ * ESTOQUE como disponíveis para a venda de particulares, com PREÇOS DIFERENTES dos de lojista… um modo de passar
+ * ficha… os carros que não estão em estoque também, desde que aprovados pelo gerente e com preço".
+ *
+ * Três destinos: a VITRINE (o que o vendedor oferece — pátio e aprovados de fora), CARROS FORA DO ESTOQUE (o gerente
+ * põe e aprova, consignado primeiro) e FICHAS (o financiamento que vai ao correspondente por WhatsApp).
+ *
+ * O vendedor não vê custo, margem nem preço de lojista: a lista vem de `particular_vitrine()`, que não devolve nada
+ * disso a ele, e o banco o barra no estoque e no atendimento (fora_vendedor). O preço muda por
+ * `particular_preco()`, que recusa valor menor ou igual ao de lojista — a mesma regra vale quando vier do Shinkai. */
+const ORIGEM_PART = { estoque: ["Pátio", C.verde, "#E6F4EC"], consignado: ["Consignado", "#1D5FA8", "#E7F0FB"], outro: ["Fora do estoque", C.roxo, C.roxoFraco] };
+const copiarPart = async (t) => { try { await navigator.clipboard.writeText(t); return true; } catch (e) { return false; } };
+const anoPart = (c) => (c.ano_fabricacao && c.ano_modelo && c.ano_fabricacao !== c.ano_modelo ? `${c.ano_fabricacao}/${c.ano_modelo}` : String(c.ano_modelo || c.ano_fabricacao || ""));
+const kmPart = (c) => (c.km ? `${Number(c.km).toLocaleString("pt-BR")} km` : "");
+const textoAnuncioPart = (c) => [
+  `*${c.carro || "Carro"}*${anoPart(c) ? ` ${anoPart(c)}` : ""}`,
+  [kmPart(c), c.cambio, c.combustivel, c.cor].filter(Boolean).join(" · "),
+  (c.opcionais || []).length ? `Opcionais: ${(c.opcionais || []).filter((o) => o !== "Básico").join(", ")}` : "",
+  c.preco != null ? `Preço: ${brl(c.preco)}` : "Preço: a consultar",
+  "Aceitamos financiamento. Me chame para agendar uma visita!",
+].filter(Boolean).join("\n");
+
+async function partApi(caminho, metodo, corpo) {
+  const r = await fetchAut(caminho, metodo ? { method: metodo, headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo || {}) } : undefined);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.erro || "Não deu certo."); e.dados = d; throw e; }
+  return d;
+}
+
+function PrecoParticular({ c, podeMudar, aoMudar }) {
+  const [ed, setEd] = useState(null);
+  const [erro, setErro] = useState("");
+  const [indo, setIndo] = useState(false);
+  const gravar = async () => {
+    setIndo(true); setErro("");
+    try {
+      await partApi("/api/veiculo?recurso=particular&acao=preco", "PATCH",
+        { estoque_id: c.estoque_id || null, vitrine_id: c.vitrine_id || null, preco: ed === "" ? null : numeroBR(ed) });
+      setEd(null); aoMudar();
+    } catch (e) { setErro(e.message); }
+    setIndo(false);
+  };
+  if (ed !== null) return (
+    <div className="mt-1">
+      <div className="flex items-center gap-1.5">
+        <input autoFocus className="w-32 rounded-md border px-2 py-1 text-[14px] outline-none" style={inputSty} value={ed} placeholder="R$"
+          onChange={(e) => setEd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") gravar(); if (e.key === "Escape") setEd(null); }} />
+        <button disabled={indo} onClick={gravar} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>{indo ? "…" : "Gravar"}</button>
+        <button onClick={() => { setEd(null); setErro(""); }} className="text-[12px]" style={{ color: C.mute }}>cancelar</button>
+      </div>
+      {c.preco_lojista != null && <div className="mt-0.5 text-[11.5px]" style={{ color: C.mute }}>Precisa ser maior que o de lojista: {brl(c.preco_lojista)}</div>}
+      {erro && <div className="mt-0.5 text-[12px]" style={{ color: C.laranja }}>{erro}</div>}
+    </div>
+  );
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      {c.preco != null
+        ? <span className="text-[19px] font-extrabold" style={{ color: C.ink }}>{brl(c.preco)}</span>
+        : <span className="text-[14px] font-semibold" style={{ color: C.laranja }}>preço a definir</span>}
+      {podeMudar && <button onClick={() => setEd(c.preco != null ? centavosBR(c.preco) : "")} className="text-[12px] font-semibold" style={{ color: C.roxo }}>{c.preco != null ? "mudar" : "definir preço"}</button>}
+    </div>
+  );
+}
+
+function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
+  const [fotos, setFotos] = useState(null);
+  const [copiado, setCopiado] = useState(false);
+  const [o, cor, fundo] = ORIGEM_PART[c.origem] || ORIGEM_PART.outro;
+  const podeMudar = eu.gerente || (eu.papel === "vendedor" && c.origem === "estoque");
+  const abrirFotos = async () => {
+    if (!c.veiculo_id) return;
+    try {
+      const fs = ((await partApi(`/api/foto?veiculo_id=${c.veiculo_id}`)).fotos || []).filter((f) => f.url);
+      if (fs.length) setFotos(fs); else window.alert("Este carro ainda não tem foto.");
+    } catch (e) { window.alert(e.message); }
+  };
+  return (
+    <div className="flex flex-col overflow-hidden rounded-xl border" style={{ borderColor: C.line, background: "#fff" }}>
+      <button onClick={abrirFotos} className="relative block aspect-[4/3] w-full" style={{ background: C.bg }}>
+        {capa && capa.url ? <img src={capa.url} alt="" className="h-full w-full object-cover" loading="lazy" />
+          : <span className="text-[12px]" style={{ color: C.mute }}>sem foto</span>}
+        <span className="absolute left-2 top-2 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{ background: fundo, color: cor }}>{o}</span>
+        {capa && capa.fotos > 1 && <span className="absolute bottom-2 right-2 rounded px-1.5 py-0.5 text-[11px]" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>{capa.fotos} fotos</span>}
+      </button>
+      <div className="flex flex-1 flex-col gap-1 p-3">
+        <div className="text-[14px] font-bold leading-snug">{c.carro || "—"} {anoPart(c) && <span className="font-normal" style={{ color: C.mute }}>{anoPart(c)}</span>}</div>
+        <div className="text-[12px]" style={{ color: C.mute }}>{[c.placa, kmPart(c), c.cambio, c.cor].filter(Boolean).join(" · ")}</div>
+        <PrecoParticular c={c} podeMudar={podeMudar} aoMudar={aoMudar} />
+        <div className="text-[12px]" style={{ color: C.mute }}>
+          FIPE {brl(c.fipe)}{c.preco != null && c.fipe ? ` · ${c.preco >= c.fipe ? "+" : ""}${(((c.preco - c.fipe) / c.fipe) * 100).toFixed(1).replace(".", ",")}% da FIPE` : ""}
+          {eu.gerente && c.preco_lojista != null && <> · lojista {brl(c.preco_lojista)}</>}
+        </div>
+        {c.origem === "consignado" && c.consignado_ate && <div className="text-[11.5px]" style={{ color: "#1D5FA8" }}>consignado até {String(c.consignado_ate).split("-").reverse().join("/")}</div>}
+        {c.estado && c.estado !== "aprovado" && <div className="text-[11.5px] font-semibold" style={{ color: C.laranja }}>{c.estado === "pendente" ? "aguardando aprovação" : c.estado}</div>}
+        <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
+          <button onClick={() => aoFicha(c)} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>Passar ficha</button>
+          <button onClick={async () => { if (await copiarPart(textoAnuncioPart(c))) { setCopiado(true); setTimeout(() => setCopiado(false), 1800); } }}
+            className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado ? "copiado ✓" : "Copiar anúncio"}</button>
+          {c.veiculo_id && <button onClick={abrirFotos} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Fotos</button>}
+        </div>
+      </div>
+      {fotos && <GaleriaFotos fotos={fotos} inicio={0} base={c.placa || "carro"} aoFechar={() => setFotos(null)} />}
+    </div>
+  );
+}
+
+function VitrineParticular({ dados, recarregar, aoFicha }) {
+  const [q, setQ] = useState("");
+  const [origem, setOrigem] = useState("");
+  const [semPreco, setSemPreco] = useState(false);
+  const [capas, setCapas] = useState({});
+  const eu = dados.eu || {};
+  const carros = (dados.carros || []).filter((c) => c.origem === "estoque" || c.estado === "aprovado");
+  useEffect(() => {
+    const ids = Array.from(new Set(carros.map((c) => c.veiculo_id).filter(Boolean))).slice(0, 150);
+    if (!ids.length) return;
+    fetchAut(`/api/foto?capas=${ids.join(",")}`).then((r) => r.json()).then((d) => setCapas(d.capas || {})).catch(() => {});
+  }, [dados]);
+  const chave = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const vis = carros.filter((c) => (!origem || c.origem === origem) && (!semPreco || c.preco == null)
+    && (!q.trim() || chave(`${c.carro} ${c.placa} ${c.ano_modelo} ${c.cor}`).indexOf(chave(q.trim())) >= 0));
+  const nSem = carros.filter((c) => c.preco == null).length;
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <input className="w-64 rounded-lg border px-2.5 py-1.5 text-[13.5px] outline-none" style={inputSty} placeholder="Procurar carro, placa, ano…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="rounded-lg border px-2.5 py-1.5 text-[13.5px] outline-none" style={inputSty} value={origem} onChange={(e) => setOrigem(e.target.value)}>
+          <option value="">Todos</option><option value="estoque">Pátio</option><option value="consignado">Consignados</option><option value="outro">Outros fora do estoque</option>
+        </select>
+        {!!nSem && <label className="flex items-center gap-1 text-[13px]"><input type="checkbox" checked={semPreco} onChange={(e) => setSemPreco(e.target.checked)} /> só os sem preço ({nSem})</label>}
+        <span className="text-[12.5px]" style={{ color: C.mute }}>{vis.length} carro{vis.length === 1 ? "" : "s"}</span>
+      </div>
+      {!vis.length ? <div className="rounded-xl border p-6 text-center text-[13.5px]" style={{ borderColor: C.line, background: "#fff", color: C.mute }}>Nenhum carro aqui.</div> : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          {vis.map((c) => <CartaoParticular key={c.id} c={c} capa={capas[c.veiculo_id]} eu={eu} aoMudar={recarregar} aoFicha={aoFicha} />)}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ForaDoEstoque({ dados, recarregar }) {
+  const [q, setQ] = useState("");
+  const [cand, setCand] = useState(null);
+  const [preco, setPreco] = useState({});
+  const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
+  const lista = (dados.carros || []).filter((c) => c.origem !== "estoque");
+  const buscar = async () => {
+    setErro("");
+    try { const d = await partApi(`/api/veiculo?recurso=particular&acao=candidatos&q=${encodeURIComponent(q.trim())}`); setCand(d.candidatos || []); }
+    catch (e) { setErro(e.message); }
+  };
+  useEffect(() => { buscar(); }, []);
+  const por = async (a) => {
+    setErro(""); setAviso("");
+    try {
+      await partApi("/api/veiculo?recurso=particular&acao=propor", "POST", { atendimento_id: a.id, preco: preco[a.id] ? numeroBR(preco[a.id]) : null });
+      setAviso(preco[a.id] ? "Carro aprovado e na vitrine." : "Carro adicionado como pendente — defina o preço para aprovar.");
+      recarregar(); buscar();
+    } catch (e) { setErro(e.message); }
+  };
+  const decidir = async (c, estado) => {
+    setErro("");
+    let corpo = { estado };
+    if (estado === "aprovado" && c.preco == null) {
+      const p = window.prompt(`Preço para particular de ${c.carro || "este carro"}:`);
+      if (!p) return; corpo.preco = numeroBR(p);
+    }
+    if (estado === "recusado" || estado === "retirado") {
+      const m = window.prompt(estado === "retirado" ? "Por que sai da vitrine? (vendido, devolvido ao dono…)" : "Por que não entra?");
+      if (!m) return; corpo.motivo = m;
+    }
+    try { await partApi(`/api/veiculo?recurso=particular&acao=decidir&id=${c.vitrine_id}`, "PATCH", corpo); recarregar(); }
+    catch (e) { setErro(e.message); }
+  };
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      <div>
+        <div className="mb-2 text-[14px] font-bold">Na vitrine e pendentes</div>
+        {!lista.length && <div className="rounded-xl border p-4 text-[13px]" style={{ borderColor: C.line, background: "#fff", color: C.mute }}>Nenhum carro de fora do estoque ainda.</div>}
+        <div className="grid gap-2">
+          {lista.map((c) => {
+            const [o, cor, fundo] = ORIGEM_PART[c.origem] || ORIGEM_PART.outro;
+            return (
+              <div key={c.id} className="rounded-xl border p-3" style={{ borderColor: C.line, background: "#fff" }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded px-1.5 py-0.5 text-[11px] font-bold" style={{ background: fundo, color: cor }}>{o}</span>
+                  <b className="text-[14px]">{c.carro || "—"}</b><span className="text-[12px]" style={{ color: C.mute }}>{[c.placa, anoPart(c)].filter(Boolean).join(" · ")}</span>
+                  <span className="ml-auto text-[12px] font-semibold" style={{ color: c.estado === "aprovado" ? C.verde : C.laranja }}>{c.estado}</span>
+                </div>
+                <div className="mt-1"><PrecoParticular c={c} podeMudar aoMudar={recarregar} /></div>
+                <div className="text-[12px]" style={{ color: C.mute }}>FIPE {brl(c.fipe)}{c.preco_lojista != null ? ` · lojista ${brl(c.preco_lojista)}` : ""}</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {c.estado !== "aprovado" && <button onClick={() => decidir(c, "aprovado")} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.verde, color: "#fff" }}>Aprovar</button>}
+                  {c.estado === "pendente" && <button onClick={() => decidir(c, "recusado")} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Recusar</button>}
+                  {c.estado === "aprovado" && <button onClick={() => decidir(c, "retirado")} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Tirar da vitrine</button>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div>
+        <div className="mb-2 text-[14px] font-bold">Pôr um carro na vitrine</div>
+        <div className="mb-2 flex gap-2">
+          <input className="flex-1 rounded-lg border px-2.5 py-1.5 text-[13.5px] outline-none" style={inputSty} placeholder="Cliente, carro ou placa (vazio: os consignados)"
+            value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") buscar(); }} />
+          <button onClick={buscar} className="rounded-lg border px-3 text-[13px] font-semibold" style={{ borderColor: C.line }}>Procurar</button>
+        </div>
+        {aviso && <div className="mb-2 text-[12.5px]" style={{ color: C.verde }}>{aviso}</div>}
+        {erro && <div className="mb-2 text-[12.5px]" style={{ color: C.laranja }}>{erro}</div>}
+        {cand && !cand.length && <div className="text-[13px]" style={{ color: C.mute }}>{q.trim() ? "Nada encontrado." : "Nenhum consignado fora da vitrine."}</div>}
+        <div className="grid gap-2">
+          {(cand || []).map((a) => {
+            const v = (a.veiculo || [])[0] || {};
+            const loj = v.preco_pedido || v.valor_por;
+            return (
+              <div key={a.id} className="rounded-xl border p-3" style={{ borderColor: C.line, background: "#fff" }}>
+                <div className="text-[13.5px] font-semibold">{v.marca_modelo || a.carro_descricao || "—"} <span className="font-normal" style={{ color: C.mute }}>{[v.placa, v.ano_modelo].filter(Boolean).join(" · ")}</span></div>
+                <div className="text-[12px]" style={{ color: C.mute }}>{a.cliente_nome || "—"} · {a.negociador_nome || "—"} · {String(a.status || "").replace(/_/g, " ")}
+                  {a.consignado_valor ? ` · estimado ${brl(a.consignado_valor)}` : ""}{v.fipe_valor ? ` · FIPE ${brl(v.fipe_valor)}` : ""}{loj ? ` · lojista ${brl(loj)}` : ""}</div>
+                {!v.placa && <div className="text-[11.5px]" style={{ color: C.laranja }}>Sem ficha do carro: a vitrine não vai mostrar placa nem fotos.</div>}
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input className="w-32 rounded-md border px-2 py-1 text-[13px] outline-none" style={inputSty} placeholder="preço particular"
+                    value={preco[a.id] || ""} onChange={(e) => setPreco({ ...preco, [a.id]: e.target.value })} />
+                  <button onClick={() => por(a)} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>{preco[a.id] ? "Aprovar e pôr" : "Pôr como pendente"}</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ESTADO_FICHA = {
+  rascunho: ["Rascunho", C.mute], enviada: ["Enviada", "#1D5FA8"], em_analise: ["Em análise", C.roxo],
+  aprovada: ["Aprovada", C.verde], recusada: ["Recusada", C.laranja], cancelada: ["Cancelada", C.mute],
+};
+const CAMPOS_FICHA_TELA = [
+  ["Comprador", [["nome", "Nome completo", 2], ["cpf", "CPF"], ["rg", "RG"], ["nascimento", "Nascimento (dd/mm/aaaa)"], ["mae", "Nome da mãe", 2],
+    ["estado_civil", "Estado civil"], ["telefone", "Telefone (WhatsApp)"], ["email", "E-mail"], ["cnh", "Tem CNH? (sim/não)"]]],
+  ["Endereço", [["cep", "CEP"], ["endereco", "Rua", 2], ["numero", "Número"], ["complemento", "Complemento"], ["bairro", "Bairro"], ["cidade", "Cidade"], ["uf", "UF"],
+    ["tempo_residencia", "Mora há quanto tempo"], ["moradia", "Própria, alugada, com os pais…"]]],
+  ["Renda", [["profissao", "Profissão"], ["empresa", "Empresa"], ["admissao", "Desde quando (admissão)"], ["tipo_renda", "CLT, autônomo, aposentado…"],
+    ["renda", "Renda mensal (R$)"], ["outras_rendas", "Outras rendas", 2], ["obs", "Observações para o correspondente", 3]]],
+];
+const OBRIG_FICHA_TELA = ["nome", "cpf", "nascimento", "mae", "telefone", "cep", "endereco", "numero", "bairro", "cidade", "uf", "profissao", "renda"];
+const ROTULOS_DOC_FICHA = ["CNH ou RG", "Comprovante de residência", "Comprovante de renda", "Outro"];
+
+function FichaFinanciamento({ inicial, aoFechar, aoMudar }) {
+  const [id, setId] = useState(inicial.id || null);
+  const [f, setF] = useState(() => ({ carro: "", placa: "", valor_veiculo: "", entrada: "", prazo_meses: 48, dados: {}, ...inicial }));
+  const [info, setInfo] = useState(null);
+  const [docs, setDocs] = useState([]);
+  const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [indo, setIndo] = useState(false);
+  const [rotulo, setRotulo] = useState(ROTULOS_DOC_FICHA[0]);
+  const ler = async (fid) => {
+    const d = await partApi(`/api/checklist?recurso=ficha&id=${fid}`);
+    setInfo(d); setDocs(d.docs || []);
+    setF((x) => ({ ...x, ...d.ficha, valor_veiculo: d.ficha.valor_veiculo != null ? centavosBR(d.ficha.valor_veiculo) : "", entrada: d.ficha.entrada != null ? centavosBR(d.ficha.entrada) : "", dados: d.ficha.dados || {} }));
+  };
+  useEffect(() => { if (id) ler(id).catch((e) => setErro(e.message)); }, []);
+  const dado = (k, v) => setF((x) => ({ ...x, dados: { ...x.dados, [k]: v } }));
+  const corpo = () => ({ estoque_id: f.estoque_id || null, vitrine_id: f.vitrine_id || null, carro: f.carro, placa: f.placa,
+    valor_veiculo: f.valor_veiculo === "" ? null : numeroBR(f.valor_veiculo), entrada: f.entrada === "" ? 0 : numeroBR(f.entrada), prazo_meses: f.prazo_meses, dados: f.dados });
+  const salvar = async (calado) => {
+    setErro(""); if (!calado) setAviso("");
+    try {
+      if (id) await partApi(`/api/checklist?recurso=ficha&id=${id}`, "PATCH", corpo());
+      else { const d = await partApi("/api/checklist?recurso=ficha", "POST", corpo()); setId(d.ficha.id); await ler(d.ficha.id); aoMudar(); return d.ficha.id; }
+      await ler(id); aoMudar(); if (!calado) setAviso("Ficha salva."); return id;
+    } catch (e) { setErro(e.message); return null; }
+  };
+  const subir = async (arq) => {
+    if (!arq) return;
+    if (arq.size > 10 * 1024 * 1024) { setErro("O arquivo passa de 10 MB."); return; }
+    const fid = id || (await salvar(true)); if (!fid) return;
+    setIndo(true); setErro("");
+    try {
+      let dados, tipo = arq.type || "application/pdf";
+      if (/^image\//.test(tipo)) { dados = await comprimir(arq, 1800, 0.8); tipo = "image/jpeg"; }
+      else dados = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(arq); });
+      await partApi("/api/foto?recurso=ficha-doc", "POST", { ficha_id: fid, dados, tipo, nome: arq.name, rotulo });
+      const d = await partApi(`/api/foto?recurso=ficha-doc&ficha_id=${fid}`); setDocs(d.docs || []);
+    } catch (e) { setErro(e.message); }
+    setIndo(false);
+  };
+  const apagarDoc = async (d) => {
+    if (!window.confirm(`Apagar "${d.nome || "documento"}"?`)) return;
+    try { await partApi(`/api/foto?recurso=ficha-doc&id=${d.id}`, "DELETE"); setDocs(docs.filter((x) => x.id !== d.id)); } catch (e) { setErro(e.message); }
+  };
+  const consentir = async (desfazer) => {
+    const fid = id || (await salvar(true)); if (!fid) return;
+    try { await partApi(`/api/checklist?recurso=ficha&id=${fid}&acao=consentir`, "POST", { desfazer }); await ler(fid); } catch (e) { setErro(e.message); }
+  };
+  const enviar = async () => {
+    const fid = await salvar(true); if (!fid) return;
+    if (!window.confirm("Mandar a ficha e os documentos ao correspondente pelo WhatsApp do adm?")) return;
+    setIndo(true); setErro(""); setAviso("");
+    try {
+      const d = await partApi(`/api/checklist?recurso=ficha&id=${fid}&acao=enviar`, "POST", {});
+      const falhou = (d.docs || []).filter((x) => !x.enviado).length;
+      setAviso(`Ficha enviada pelo ${d.canal || "WhatsApp do adm"}${(d.docs || []).length ? ` com ${(d.docs || []).length - falhou} de ${(d.docs || []).length} documentos` : ""}.`);
+      await ler(fid); aoMudar();
+    } catch (e) { setErro(e.message); }
+    setIndo(false);
+  };
+  const andamento = async (mud) => {
+    try { await partApi(`/api/checklist?recurso=ficha&id=${id}`, "PATCH", mud); await ler(id); aoMudar(); } catch (e) { setErro(e.message); }
+  };
+  const vv = f.valor_veiculo === "" ? null : numeroBR(f.valor_veiculo);
+  const fin = vv != null ? Math.max(0, vv - numeroBR(f.entrada)) : null;
+  const ficha = (info && info.ficha) || {};
+  const consentiu = !!ficha.consentimento_em;
+  const faltam = OBRIG_FICHA_TELA.filter((k) => !String(f.dados[k] || "").trim());
+  const [est, corEst] = ESTADO_FICHA[ficha.estado || "rascunho"];
+  const cep = async () => {
+    try { const e = await buscarCep(f.dados.cep); setF((x) => ({ ...x, dados: completar(x.dados, { endereco: e.endereco, bairro: e.bairro, cidade: e.cidade, uf: e.uf }) })); }
+    catch (e) { setErro(e.message); }
+  };
+  const campo = ([k, rot, larg]) => (
+    <label key={k} className={larg === 3 ? "sm:col-span-3" : larg === 2 ? "sm:col-span-2" : ""}>
+      <span className="text-[11.5px]" style={{ color: C.mute }}>{rot}{OBRIG_FICHA_TELA.indexOf(k) >= 0 ? " *" : ""}</span>
+      <input className={rhInput} style={inputSty} value={f.dados[k] || ""} onChange={(e) => dado(k, e.target.value)}
+        onBlur={k === "cep" ? cep : undefined} />
+    </label>
+  );
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 sm:p-6" style={{ background: "rgba(20,10,30,0.45)" }}
+      onClick={(e) => { if (e.target === e.currentTarget) aoFechar(); }}>
+      <div className="w-full max-w-[860px] rounded-2xl p-4 sm:p-5" style={{ background: "#fff" }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-[17px] font-bold">Ficha de financiamento</div>
+          <span className="rounded px-1.5 py-0.5 text-[11.5px] font-bold" style={{ color: corEst, background: C.bg }}>{est}</span>
+          {ficha.enviada_em && <span className="text-[12px]" style={{ color: C.mute }}>enviada {new Date(ficha.enviada_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} para {ficha.enviada_para}</span>}
+          <button onClick={aoFechar} className="ml-auto text-[13px]" style={{ color: C.mute }}>Fechar</button>
+        </div>
+
+        <div className="mt-3 rounded-xl p-3" style={{ background: C.bg }}>
+          <div className="mb-1.5 text-[13px] font-bold">Veículo</div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label className="sm:col-span-2"><span className="text-[11.5px]" style={{ color: C.mute }}>Carro *</span>
+              <input className={rhInput} style={inputSty} value={f.carro || ""} onChange={(e) => setF({ ...f, carro: e.target.value })} /></label>
+            <label><span className="text-[11.5px]" style={{ color: C.mute }}>Placa</span>
+              <input className={rhInput} style={inputSty} value={f.placa || ""} onChange={(e) => setF({ ...f, placa: e.target.value })} /></label>
+            <label><span className="text-[11.5px]" style={{ color: C.mute }}>Valor do carro *</span>
+              <input className={rhInput} style={inputSty} value={f.valor_veiculo} onChange={(e) => setF({ ...f, valor_veiculo: e.target.value })} /></label>
+            <label><span className="text-[11.5px]" style={{ color: C.mute }}>Entrada</span>
+              <input className={rhInput} style={inputSty} value={f.entrada} onChange={(e) => setF({ ...f, entrada: e.target.value })} /></label>
+            <label><span className="text-[11.5px]" style={{ color: C.mute }}>Prazo *</span>
+              <select className={rhInput} style={inputSty} value={f.prazo_meses || ""} onChange={(e) => setF({ ...f, prazo_meses: Number(e.target.value) })}>
+                {[12, 18, 24, 36, 48, 60].map((n) => <option key={n} value={n}>{n} meses</option>)}</select></label>
+          </div>
+          <div className="mt-1.5 text-[12.5px]">A financiar: <b>{brl(fin)}</b></div>
+        </div>
+
+        {CAMPOS_FICHA_TELA.map(([titulo, cs]) => (
+          <div key={titulo} className="mt-3">
+            <div className="mb-1.5 text-[13px] font-bold">{titulo}</div>
+            <div className="grid gap-2 sm:grid-cols-3">{cs.map(campo)}</div>
+          </div>
+        ))}
+
+        <div className="mt-3">
+          <div className="mb-1.5 text-[13px] font-bold">Documentos</div>
+          <div className="grid gap-1.5">
+            {docs.map((d) => (
+              <div key={d.id} className="flex items-center gap-2 text-[13px]">
+                <span className="rounded px-1.5 py-0.5 text-[11px]" style={{ background: C.bg }}>{d.rotulo || "Documento"}</span>
+                {d.url ? <a href={d.url} target="_blank" rel="noopener" className="underline">{d.nome || "arquivo"}</a> : <span>{d.nome}</span>}
+                <button onClick={() => apagarDoc(d)} className="ml-auto text-[12px]" style={{ color: C.laranja }}>apagar</button>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <select className="rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} value={rotulo} onChange={(e) => setRotulo(e.target.value)}>
+              {ROTULOS_DOC_FICHA.map((r) => <option key={r}>{r}</option>)}</select>
+            <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-[13px] font-semibold" style={{ borderColor: C.line }}>
+              {indo ? "Enviando…" : "+ Anexar (foto ou PDF)"}
+              <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { subir(e.target.files[0]); e.target.value = ""; }} />
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-3 rounded-xl border p-3" style={{ borderColor: consentiu ? C.verde : C.line, background: consentiu ? "#E6F4EC" : "#fff" }}>
+          <div className="text-[13px] font-bold">Autorização do cliente</div>
+          <p className="mt-1 text-[12.5px]" style={{ color: C.ink }}>Leia para o cliente: “{(info && info.consentimento) || "Autorizo a Vaapty a enviar meus dados pessoais, de renda e os documentos que entreguei a um correspondente bancário e às instituições financeiras parceiras, para análise de crédito e financiamento do veículo."}”</p>
+          {consentiu
+            ? <div className="mt-1.5 flex items-center gap-2 text-[12.5px]" style={{ color: C.verde }}>✓ autorizado em {new Date(ficha.consentimento_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+                <button onClick={() => consentir(true)} className="text-[12px]" style={{ color: C.mute }}>o cliente retirou</button></div>
+            : <button onClick={() => consentir(false)} className="mt-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-semibold" style={{ background: C.verde, color: "#fff" }}>O cliente autorizou</button>}
+        </div>
+
+        {id && ficha.estado && ficha.estado !== "rascunho" && (
+          <div className="mt-3 rounded-xl p-3" style={{ background: C.bg }}>
+            <div className="mb-1.5 text-[13px] font-bold">Andamento no banco</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {["em_analise", "aprovada", "recusada", "cancelada"].map((e) => (
+                <button key={e} onClick={() => andamento({ estado: e })} className="rounded-md border px-2.5 py-1 text-[12.5px]"
+                  style={{ borderColor: ficha.estado === e ? ESTADO_FICHA[e][1] : C.line, color: ESTADO_FICHA[e][1], fontWeight: ficha.estado === e ? 700 : 500 }}>{ESTADO_FICHA[e][0]}</button>
+              ))}
+              <input className="w-40 rounded-md border px-2 py-1 text-[13px] outline-none" style={inputSty} placeholder="Banco" defaultValue={ficha.banco || ""}
+                onBlur={(e) => { if (e.target.value !== (ficha.banco || "")) andamento({ banco: e.target.value }); }} />
+            </div>
+            <textarea className="mt-2 w-full rounded-md border px-2 py-1 text-[13px] outline-none" rows={2} style={inputSty} placeholder="O que o banco respondeu (taxa, parcela, pendência…)"
+              defaultValue={ficha.resultado_obs || ""} onBlur={(e) => { if (e.target.value !== (ficha.resultado_obs || "")) andamento({ resultado_obs: e.target.value }); }} />
+          </div>
+        )}
+
+        {erro && <div className="mt-3 text-[13px]" style={{ color: C.laranja }}>{erro}</div>}
+        {aviso && <div className="mt-3 text-[13px]" style={{ color: C.verde }}>{aviso}</div>}
+        {ficha.envio_erro && <div className="mt-1 text-[12.5px]" style={{ color: C.laranja }}>Último envio: {ficha.envio_erro}</div>}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button onClick={() => salvar(false)} className="rounded-lg border px-4 py-2 text-[13.5px] font-semibold" style={{ borderColor: C.line }}>Salvar</button>
+          <BotaoPrimario disabled={indo || !!faltam.length || !consentiu || !f.carro || vv == null} onClick={enviar}>
+            {indo ? "Enviando…" : ficha.enviada_em ? "Mandar de novo ao correspondente" : "Enviar ao correspondente"}</BotaoPrimario>
+          {(!!faltam.length || !consentiu || !f.carro || vv == null) && <span className="text-[12px]" style={{ color: C.mute }}>
+            Falta: {[...(!f.carro ? ["o carro"] : []), ...(vv == null ? ["valor"] : []), ...faltam.map((k) => (CAMPOS_FICHA_TELA.flatMap((x) => x[1]).find((c) => c[0] === k) || [k, k])[1].replace(/ \(.*\)$/, "").toLowerCase()), ...(!consentiu ? ["autorização do cliente"] : [])].join(", ")}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FichasParticular({ eu, abrir, recarregarRef }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState("");
+  const [corr, setCorr] = useState(null);
+  const ler = () => partApi("/api/checklist?recurso=ficha").then((x) => { setD(x); setCorr(null); }).catch((e) => setErro(e.message));
+  useEffect(() => { ler(); if (recarregarRef) recarregarRef.current = ler; }, []);
+  const gravarCorr = async () => {
+    try { await partApi("/api/checklist?recurso=ficha&acao=correspondente", "PATCH", corr); ler(); } catch (e) { setErro(e.message); }
+  };
+  if (!d) return <div className="text-[13px]" style={{ color: erro ? C.laranja : C.mute }}>{erro || "Carregando…"}</div>;
+  const cr = d.correspondente || {};
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border p-3 text-[13px]" style={{ borderColor: C.line, background: "#fff" }}>
+        <b>Correspondente bancário:</b>
+        {corr ? (
+          <>
+            <input className="w-48 rounded-md border px-2 py-1 outline-none" style={inputSty} placeholder="Nome" value={corr.correspondente_nome} onChange={(e) => setCorr({ ...corr, correspondente_nome: e.target.value })} />
+            <input className="w-44 rounded-md border px-2 py-1 outline-none" style={inputSty} placeholder="WhatsApp com DDD" value={corr.correspondente_whats} onChange={(e) => setCorr({ ...corr, correspondente_whats: e.target.value })} />
+            <button onClick={gravarCorr} className="rounded-md px-2.5 py-1 font-semibold" style={{ background: C.roxo, color: "#fff" }}>Gravar</button>
+            <button onClick={() => setCorr(null)} style={{ color: C.mute }}>cancelar</button>
+          </>
+        ) : (
+          <>
+            {cr.correspondente_whats ? <span>{cr.correspondente_nome || "—"} · {cr.correspondente_whats}</span> : <span style={{ color: C.laranja }}>não cadastrado — a ficha não sai sem ele</span>}
+            {d.eu && d.eu.gerente && <button onClick={() => setCorr({ correspondente_nome: cr.correspondente_nome || "", correspondente_whats: cr.correspondente_whats || "" })} className="font-semibold" style={{ color: C.roxo }}>mudar</button>}
+            <span style={{ color: C.mute }}>· sai pelo WhatsApp do adm</span>
+          </>
+        )}
+      </div>
+      {erro && <div className="mb-2 text-[13px]" style={{ color: C.laranja }}>{erro}</div>}
+      {!(d.fichas || []).length ? <div className="rounded-xl border p-6 text-center text-[13.5px]" style={{ borderColor: C.line, background: "#fff", color: C.mute }}>Nenhuma ficha ainda. Passe a primeira pela vitrine.</div> : (
+        <div className="overflow-x-auto rounded-xl border" style={{ borderColor: C.line, background: "#fff" }}>
+          <table className="w-full text-[13px]">
+            <thead><tr className="text-left text-[11.5px]" style={{ color: C.mute }}>
+              <th className="px-3 py-2">Cliente</th><th className="px-3 py-2">Carro</th><th className="px-3 py-2">Valor</th><th className="px-3 py-2">Situação</th><th className="px-3 py-2">Banco</th>
+              {eu.gerente && <th className="px-3 py-2">Vendedor</th>}<th className="px-3 py-2">Data</th></tr></thead>
+            <tbody>
+              {d.fichas.map((x) => {
+                const [e, cor] = ESTADO_FICHA[x.estado] || ESTADO_FICHA.rascunho;
+                return (
+                  <tr key={x.id} onClick={() => abrir({ id: x.id })} className="cursor-pointer border-t" style={{ borderColor: C.line }}>
+                    <td className="px-3 py-2 font-semibold">{x.nome || "—"}</td><td className="px-3 py-2">{x.carro || "—"}{x.placa ? ` · ${x.placa}` : ""}</td>
+                    <td className="px-3 py-2">{brl(x.valor_veiculo)}</td><td className="px-3 py-2 font-semibold" style={{ color: cor }}>{e}</td>
+                    <td className="px-3 py-2">{x.banco || "—"}</td>{eu.gerente && <td className="px-3 py-2">{x.vendedor_nome || "—"}</td>}
+                    <td className="px-3 py-2" style={{ color: C.mute }}>{new Date(x.criado_em).toLocaleDateString("pt-BR")}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TelaParticular({ perfil, aba }) {
+  const [dados, setDados] = useState(null);
+  const [erro, setErro] = useState("");
+  const [ficha, setFicha] = useState(null);
+  const recarregarFichas = useRef(null);
+  const ler = () => partApi("/api/veiculo?recurso=particular").then(setDados).catch((e) => setErro(e.message));
+  useEffect(() => { ler(); }, []);
+  const eu = (dados && dados.eu) || { papel: perfil && perfil.papel, gerente: perfil && perfil.papel === "gerente" };
+  const daVitrine = (c) => setFicha({ carro: [c.carro, anoPart(c)].filter(Boolean).join(" "), placa: c.placa || "",
+    valor_veiculo: c.preco != null ? centavosBR(c.preco) : "", estoque_id: c.estoque_id || null, vitrine_id: c.vitrine_id || null });
+  const titulo = { vitrine: "Vitrine", fora: "Carros fora do estoque", fichas: "Fichas de financiamento" }[aba] || "Vitrine";
+  const sub = {
+    vitrine: "os carros à venda para pessoa física — preço sempre acima do de lojista",
+    fora: "o gerente põe e aprova, com preço: consignados primeiro",
+    fichas: "o financiamento vai ao correspondente pelo WhatsApp do adm",
+  }[aba];
+  return (
+    <div>
+      <Cabecalho titulo={titulo} sub={sub} acao={aba === "fichas" ? <BotaoPrimario onClick={() => setFicha({})}>+ Nova ficha</BotaoPrimario> : null} />
+      {erro && <div className="mb-2 text-[13px]" style={{ color: C.laranja }}>{erro}</div>}
+      {aba === "fichas" ? <FichasParticular eu={eu} abrir={setFicha} recarregarRef={recarregarFichas} />
+        : !dados ? <div className="text-[13px]" style={{ color: C.mute }}>Carregando…</div>
+        : aba === "fora" && eu.gerente ? <ForaDoEstoque dados={dados} recarregar={ler} />
+        : <VitrineParticular dados={dados} recarregar={ler} aoFicha={daVitrine} />}
+      {ficha && <FichaFinanciamento inicial={ficha} aoFechar={() => setFicha(null)} aoMudar={() => { if (recarregarFichas.current) recarregarFichas.current(); }} />}
+    </div>
+  );
 }
 
 
@@ -33824,7 +34353,7 @@ function Acessos({ perfil }) {
                   cadastro de negociadores usa `prospeccao`; aqui é
                   `pre_venda`, e trocar um pelo outro faz o banco
                   recusar o update inteiro. */}
-              {[["negociador", "Negociador"], ["pre_venda", "Pré-venda"], ["prep", "Adm"], ["gerente", "Gerente"]].map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+              {[["negociador", "Negociador"], ["vendedor", "Vendedor (particular)"], ["pre_venda", "Pré-venda"], ["prep", "Adm"], ["gerente", "Gerente"]].map(([v, r]) => <option key={v} value={v}>{r}</option>)}
             </select>
             {marca(a, "ativo", "entra")}
             {marca(a, "administrativo", "administrativo")}
@@ -35614,13 +36143,16 @@ const SETORES = [
   ["adm", "Administrativo", "suporte: papel, cartório e financeiro"],
   ["suporte", "Pré-vendas", "traz o cliente à loja"],
   ["vendas", "Negociação", "compra o carro"],
+  // Venda a particular (0186): vende o carro a pessoa física.
+  ["particular", "Venda a particular", "vende a pessoa física"],
 ];
-const CARGO = { gerente: "Gerente", prep: "Administrativo", pre_venda: "Pré-venda", negociador: "Negociador" };
+const CARGO = { gerente: "Gerente", prep: "Administrativo", pre_venda: "Pré-venda", negociador: "Negociador", vendedor: "Vendedor" };
 const nomeChave = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 const setorDe = (pe) => {
   const a = pe.acesso, n = pe.neg;
   if (a && a.papel === "gerente") return "gestao";
   if (a && a.papel === "prep") return "adm";
+  if (a && a.papel === "vendedor") return "particular";
   if ((a && a.papel === "pre_venda") || (n && n.papel === "prospeccao")) return "suporte";
   if (a && !n && a.papel !== "negociador" && (a.administrativo || a.financeiro)) return "adm";
   return "vendas";
@@ -35679,7 +36211,7 @@ function CartaoPessoa({ pe, eGerente, eu, mexerAcesso, mexerNeg, gerarSenha, ger
             <>
               <select className="rounded-md border px-1.5 py-0.5 text-[11.5px] outline-none" style={inputSty}
                 value={a.papel} onChange={(e) => mexerAcesso(a, e.target.value === "prep" ? { papel: "prep", administrativo: true } : { papel: e.target.value })}>
-                {[["negociador", "Negociador"], ["pre_venda", "Pré-venda"], ["prep", "Adm"], ["gerente", "Gerente"]].map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                {[["negociador", "Negociador"], ["vendedor", "Vendedor (particular)"], ["pre_venda", "Pré-venda"], ["prep", "Adm"], ["gerente", "Gerente"]].map(([v, r]) => <option key={v} value={v}>{r}</option>)}
               </select>
               {marca("ativo", "entra")}
               {marca("administrativo", "adm")}
@@ -35770,7 +36302,7 @@ function CartaoPessoa({ pe, eGerente, eu, mexerAcesso, mexerNeg, gerarSenha, ger
  * login pelo `perfil_id` — sem ela a pessoa entra no sistema e não
  * aparece na régua do mês. Para elas o e-mail é opcional: quem ainda
  * não vai usar o sistema existe só na meta, como os importados. */
-const PAPEL_DO_SETOR = { gestao: "gerente", adm: "prep", suporte: "pre_venda", vendas: "negociador" };
+const PAPEL_DO_SETOR = { gestao: "gerente", adm: "prep", suporte: "pre_venda", vendas: "negociador", particular: "vendedor" };
 
 function NovaPessoa({ inicial, aoFechar, aoCriar }) {
   const [nome, setNome] = useState(inicial.nome || "");
@@ -35979,6 +36511,8 @@ function QuadroEquipe({ perfil, negs, recarregarNegs }) {
         {coluna(SETORES[2])}
         {coluna(SETORES[3], "2xl:grid-cols-2")}
       </div>
+      {/* Venda a particular (0186): fora da trilha da compra, embaixo. */}
+      <div className="mt-3">{coluna(SETORES[4], "sm:grid-cols-2 xl:grid-cols-3")}</div>
       {!!inativas.length && (
         <div className="mt-3">
           <button onClick={() => setVerInativos(!verInativos)} className="text-[12px] font-semibold" style={{ color: C.mute }}>
@@ -38298,7 +38832,8 @@ function App() {
   // Tela que sumiu do menu para este perfil (ou nunca foi dele) volta
   // para os atendimentos, em vez de deixar a área de conteúdo vazia.
   const permitida = destinosPara(perfil).some((d) => d.id === tela);
-  if (!permitida && tela !== "atendimentos") { setTela("atendimentos"); return null; }
+  const inicioDoPerfil = perfil && perfil.papel === "vendedor" ? "part_vitrine" : "atendimentos";
+  if (!permitida && tela !== inicioDoPerfil) { setTela(inicioDoPerfil); return null; }
 
   return (
     <Shell perfil={perfil} tela={tela} setTela={setTela} cheia={tela === "conversas" || tela === "adm_whats" || tela === "whats_neg" ? true : tela === "rentabilidade" ? "larga" : false}>
@@ -38348,6 +38883,7 @@ function App() {
         aoMudarMes={setComp} aoIrPara={(aba) => setTela(DESTINO_FIN[aba])} />}
       {tela === "lojistas" && podeGestao && <TelaVendaLojistas perfil={perfil} />}
       {tela === "cad_lojistas" && podeGestao && <TelaLojistas />}
+      {/^part_/.test(tela) && <TelaParticular key={tela} perfil={perfil} aba={tela.slice(5)} />}
       </RedeDeErro>
       <RedeDeErro onde="suporte"><BotaoSuporte perfil={perfil} onde={tela} /></RedeDeErro>
     </Shell>
