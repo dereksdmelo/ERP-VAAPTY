@@ -1102,7 +1102,12 @@ async function particular(req, res, tok) {
     }).catch((e) => { if (/duplicate|23505/.test(String(e.message))) { const x = new Error("Este carro já está na vitrine (ou pendente)."); x.status = 409; throw x; } throw e; });
     const v = Array.isArray(criado) ? criado[0] : criado;
     if (!v) return res.status(403).json({ erro: "A regra do banco recusou." });
-    if (gerente && preco != null) {
+    // O preço de lojista do carro de fora do estoque (0188) vem antes: é contra ele que o particular é conferido.
+    const loj = c.preco_lojista === null || c.preco_lojista === "" || c.preco_lojista === undefined ? null : decimal(c.preco_lojista);
+    if (gerente && loj != null) {
+      await supa(`${base("vitrine_particular")}?id=eq.${v.id}`, { method: "PATCH", headers: cabecalhos(tok), body: JSON.stringify({ preco_lojista: loj }) });
+    }
+    if (gerente && preco != null && loj != null) {
       const r = await rpc(tok, "particular_preco", { p_estoque: null, p_vitrine: v.id, p_preco: preco, p_origem: "erp" });
       if (!r || !r.ok) {
         await supa(`${base("vitrine_particular")}?id=eq.${v.id}`, { method: "DELETE", headers: cabecalhos(tok) }).catch(() => null);
@@ -1122,13 +1127,21 @@ async function particular(req, res, tok) {
     if (!RX_ID.test(id)) return res.status(400).json({ erro: "id inválido." });
     const estado = String(c.estado || "");
     if (["aprovado", "recusado", "retirado", "pendente"].indexOf(estado) < 0) return res.status(400).json({ erro: "Estado inválido." });
+    if (c.preco_lojista !== undefined) {
+      const loj = c.preco_lojista === null || c.preco_lojista === "" ? null : decimal(c.preco_lojista);
+      const at = ((await supa(`${base("vitrine_particular")}?select=preco&id=eq.${id}`, { headers: cabecalhos(tok) })) || [])[0] || {};
+      const part = c.preco !== undefined ? decimal(c.preco) : at.preco;
+      if (loj != null && part != null && Number(part) <= loj) return res.status(409).json({ erro: "O preço de lojista precisa ser menor que o particular." });
+      await supa(`${base("vitrine_particular")}?id=eq.${id}`, { method: "PATCH", headers: cabecalhos(tok), body: JSON.stringify({ preco_lojista: loj }) });
+    }
     if (c.preco !== undefined) {
       const r = await rpc(tok, "particular_preco", { p_estoque: null, p_vitrine: id, p_preco: c.preco === null || c.preco === "" ? null : decimal(c.preco), p_origem: "erp" });
       if (!r || !r.ok) return res.status(409).json({ erro: (r && r.erro) || "Preço recusado.", lojista: r && r.lojista });
     }
     if (estado === "aprovado") {
-      const atual = ((await supa(`${base("vitrine_particular")}?select=preco&id=eq.${id}`, { headers: cabecalhos(tok) })) || [])[0];
-      if (!atual || atual.preco == null) return res.status(409).json({ erro: "Para aprovar, defina o preço para particular." });
+      const atual = ((await supa(`${base("vitrine_particular")}?select=preco,preco_lojista&id=eq.${id}`, { headers: cabecalhos(tok) })) || [])[0];
+      if (!atual || atual.preco_lojista == null) return res.status(409).json({ erro: "Para aprovar, defina o preço de lojista." });
+      if (atual.preco == null) return res.status(409).json({ erro: "Para aprovar, defina o preço para particular." });
     }
     if ((estado === "recusado" || estado === "retirado") && !texto(c.motivo)) return res.status(400).json({ erro: "Diga o motivo." });
     const mud = { estado, motivo: texto(c.motivo), atualizado_em: new Date().toISOString() };
@@ -1141,11 +1154,176 @@ async function particular(req, res, tok) {
   return res.status(400).json({ erro: "Ação desconhecida." });
 }
 
-const RECURSOS = { estoque, custo, comprador, particular };
+/* ------------------ o CRM do cliente particular (0187) ------------------
+ *
+ * O perfil de quem está procurando carro: contato, etapa, momento, temperatura, faixa de preço, o perfil (interesse,
+ * pagamento, troca, pesquisa), os carros que viu, o histórico e o próximo contato. Quem decide quem vê é a RLS da 0187
+ * (o vendedor, os dele e os sem dono; o gerente, todos). "Já passou ficha?" vem das fichas ligadas (`cliente_id`).
+ *
+ *   GET                       a lista (com as fichas de cada um)
+ *   GET   ?id=                um cliente inteiro
+ *   POST                      cria   — o mesmo telefone (DDD + 8 últimos) devolve 409 com o que já existe
+ *   PATCH ?id=                corrige; { tomar: true } faz o cliente sem dono ser seu
+ *   POST  ?id=&acao=contato   { tipo, texto, proximo_contato } — uma linha no histórico
+ */
+const ETAPAS_CLIENTE = ["novo", "em_contato", "visita", "negociando", "ficha", "comprou", "perdido"];
+const MOMENTOS = ["agora", "30_dias", "90_dias", "pesquisando"];
+const TEMPERATURAS = ["quente", "morno", "frio"];
+const CAMPOS_CLIENTE = "id,nome,telefone,email,cidade,uf,origem,indicado_por,etapa,momento,temperatura,preco_min,preco_max," +
+  "perfil,carros,historico,proximo_contato,ultimo_contato_em,motivo_perda,vendedor_id,vendedor_nome,criado_em,atualizado_em," +
+  "ficha_financiamento(id,estado,banco,criado_em,enviada_em)";
+const foneLimpo = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length > 11 && d.slice(0, 2) === "55" ? d.slice(2) : d; };
+
+async function clienteParticular(req, res, tok) {
+  const eu = await perfilDoToken(tok);
+  if (!eu || (eu.papel !== "vendedor" && eu.papel !== "gerente")) return res.status(403).json({ erro: "O CRM de particulares é do vendedor e do gerente." });
+  const RC = base("cliente_particular");
+  const cab = cabecalhos(tok);
+  const id = String(req.query.id || "");
+  const acao = String(req.query.acao || "");
+  const agora = () => new Date().toISOString();
+  const linha = async () => ((await supa(`${RC}?select=${CAMPOS_CLIENTE}&id=eq.${id}&limit=1`, { headers: cab })) || [])[0] || null;
+
+  if (req.method === "GET") {
+    if (id) {
+      if (!RX_ID.test(id)) return res.status(400).json({ erro: "id inválido." });
+      const c = await linha();
+      if (!c) return res.status(404).json({ erro: "Cliente não encontrado." });
+      return res.status(200).json({ cliente: c, eu: { id: eu.id, gerente: eu.papel === "gerente" } });
+    }
+    const lista = await supa(`${RC}?select=${CAMPOS_CLIENTE}&order=atualizado_em.desc&limit=1000`, { headers: cab }) || [];
+    return res.status(200).json({ clientes: lista, eu: { id: eu.id, gerente: eu.papel === "gerente", nome: eu.nome } });
+  }
+
+  const c = (await corpoDe(req)) || {};
+  const campos = () => {
+    const o = {};
+    ["nome", "email", "cidade", "origem", "indicado_por", "motivo_perda"].forEach((k) => { if (c[k] !== undefined) o[k] = texto(c[k]); });
+    if (c.uf !== undefined) o.uf = texto(c.uf) ? String(c.uf).trim().toUpperCase().slice(0, 2) : null;
+    if (c.telefone !== undefined) o.telefone = foneLimpo(c.telefone) || null;
+    if (c.etapa !== undefined && ETAPAS_CLIENTE.indexOf(String(c.etapa)) >= 0) o.etapa = c.etapa;
+    if (c.momento !== undefined) o.momento = MOMENTOS.indexOf(String(c.momento)) >= 0 ? c.momento : null;
+    if (c.temperatura !== undefined) o.temperatura = TEMPERATURAS.indexOf(String(c.temperatura)) >= 0 ? c.temperatura : null;
+    if (c.preco_min !== undefined) o.preco_min = c.preco_min === null || c.preco_min === "" ? null : decimal(c.preco_min);
+    if (c.preco_max !== undefined) o.preco_max = c.preco_max === null || c.preco_max === "" ? null : decimal(c.preco_max);
+    if (c.perfil !== undefined && c.perfil && typeof c.perfil === "object") o.perfil = c.perfil;
+    if (c.carros !== undefined && Array.isArray(c.carros)) o.carros = c.carros.slice(0, 60);
+    if (c.proximo_contato !== undefined) o.proximo_contato = dataISO(c.proximo_contato);
+    return o;
+  };
+
+  if (req.method === "POST" && !id) {
+    const o = campos();
+    if (!o.nome) return res.status(400).json({ erro: "Diga o nome do cliente." });
+    if (o.telefone && o.telefone.length >= 10) {
+      const ult = o.telefone.slice(-8);
+      const ja = ((await supa(`${RC}?select=id,nome,vendedor_nome&telefone=like.*${ult}&limit=1`, { headers: cab })) || [])[0];
+      if (ja) return res.status(409).json({ erro: `Esse telefone já é de ${ja.nome}${ja.vendedor_nome ? ` (${ja.vendedor_nome})` : ""}.`, existente: ja.id });
+    }
+    const nova = { ...o, vendedor_id: eu.id, vendedor_nome: eu.nome || null,
+      historico: [{ em: agora(), por: eu.id, por_nome: eu.nome || null, tipo: "cadastro", texto: "Cliente cadastrado" }] };
+    const r = await supa(RC, { method: "POST", headers: cabecalhos(tok, { Prefer: "return=representation" }), body: JSON.stringify(nova) });
+    const v = Array.isArray(r) ? r[0] : r;
+    if (!v) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true, id: v.id });
+  }
+
+  if (!RX_ID.test(id)) return res.status(400).json({ erro: "id inválido." });
+  const atual = await linha();
+  if (!atual) return res.status(404).json({ erro: "Cliente não encontrado." });
+  const evento = (tipo, txt) => (Array.isArray(atual.historico) ? atual.historico : []).concat([{ em: agora(), por: eu.id, por_nome: eu.nome || null, tipo, texto: txt }]);
+  const gravar = async (mud) => {
+    const r = await supa(`${RC}?id=eq.${id}`, { method: "PATCH", headers: cabecalhos(tok, { Prefer: "return=representation" }),
+      body: JSON.stringify({ ...mud, atualizado_em: agora() }) });
+    return Array.isArray(r) && r.length ? r[0] : null;
+  };
+
+  if (req.method === "POST" && acao === "contato") {
+    const tipo = ["ligacao", "whatsapp", "visita", "anotacao", "proposta"].indexOf(String(c.tipo)) >= 0 ? c.tipo : "anotacao";
+    const txt = texto(c.texto);
+    if (!txt && tipo === "anotacao") return res.status(400).json({ erro: "Escreva a anotação." });
+    const mud = { historico: evento(tipo, txt || ""), ultimo_contato_em: tipo === "anotacao" ? atual.ultimo_contato_em : agora() };
+    if (c.proximo_contato !== undefined) mud.proximo_contato = dataISO(c.proximo_contato);
+    if (atual.etapa === "novo" && tipo !== "anotacao") mud.etapa = "em_contato";
+    if (!atual.vendedor_id) { mud.vendedor_id = eu.id; mud.vendedor_nome = eu.nome || null; }
+    const g = await gravar(mud);
+    if (!g) return res.status(403).json({ erro: "Este cliente é de outro vendedor." });
+    return res.status(200).json({ ok: true });
+  }
+
+  if (req.method === "PATCH") {
+    const mud = campos();
+    if (c.tomar) { mud.vendedor_id = eu.id; mud.vendedor_nome = eu.nome || null; }
+    if (eu.papel === "gerente" && c.vendedor_id !== undefined) {
+      const vid = RX_ID.test(String(c.vendedor_id || "")) ? c.vendedor_id : null;
+      mud.vendedor_id = vid;
+      mud.vendedor_nome = vid ? (((await supa(`${base("perfil")}?select=nome&id=eq.${vid}`, { headers: cab })) || [])[0] || {}).nome || null : null;
+    }
+    if (mud.etapa === "perdido" && !(mud.motivo_perda || atual.motivo_perda)) return res.status(400).json({ erro: "Diga por que perdeu." });
+    if (mud.etapa && mud.etapa !== atual.etapa) {
+      const nomes = { novo: "Novo", em_contato: "Em contato", visita: "Visita", negociando: "Negociando", ficha: "Ficha", comprou: "Comprou", perdido: "Perdido" };
+      mud.historico = evento("etapa", `${nomes[atual.etapa] || atual.etapa} → ${nomes[mud.etapa]}${mud.etapa === "perdido" && mud.motivo_perda ? ` (${mud.motivo_perda})` : ""}`);
+    }
+    if (!Object.keys(mud).length) return res.status(400).json({ erro: "Nada para mudar." });
+    const g = await gravar(mud);
+    if (!g) return res.status(403).json({ erro: "Este cliente é de outro vendedor." });
+    return res.status(200).json({ ok: true });
+  }
+
+  if (req.method === "DELETE") {
+    if (eu.papel !== "gerente") return res.status(403).json({ erro: "Só o gerente apaga cliente." });
+    await supa(`${RC}?id=eq.${id}`, { method: "DELETE", headers: cab });
+    return res.status(200).json({ ok: true });
+  }
+  return res.status(400).json({ erro: "Ação desconhecida." });
+}
+
+/* O WEBHOOK DO SHINKAI (0188). Cabeçalho `x-shinkai-segredo` igual ao SHINKAI_WEBHOOK_SEGREDO.
+ *   POST ?recurso=shinkai-webhook&acao=preco   { franquia?, placa, preco_particular, quem? }
+ *   POST ?recurso=shinkai-webhook&acao=ficha   { franquia?, placa, carro, valor_veiculo, entrada, prazo_meses,
+ *                                                vendedor_email, vendedor_nome, consentimento_em, consentimento_texto, dados:{…} }
+ * Nada volta além de ok/erro e o id: o Shinkai não lê o banco por aqui. */
+async function shinkaiWebhook(req, res) {
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ erro: "Use POST." }); }
+  const esperado = process.env.SHINKAI_WEBHOOK_SEGREDO || "";
+  const veio = String((req.headers && req.headers["x-shinkai-segredo"]) || "");
+  if (!esperado || !process.env.IA_SEGREDO) return res.status(503).json({ erro: "Webhook do Shinkai não configurado." });
+  let igual = veio.length === esperado.length;
+  for (let i = 0; i < esperado.length; i++) igual = igual && veio.charCodeAt(i) === esperado.charCodeAt(i);
+  if (!igual) return res.status(401).json({ erro: "Segredo inválido." });
+  const c = (await corpoDe(req)) || {};
+  const acao = String(req.query.acao || "");
+  const chamar = (nome, corpo) => supa(`${URL_BASE}/rest/v1/rpc/${nome}`, {
+    method: "POST", headers: { apikey: ANON, Authorization: `Bearer ${ANON}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...corpo, p_segredo: process.env.IA_SEGREDO }),
+  });
+  let r;
+  if (acao === "preco") {
+    r = await chamar("shinkai_preco_particular", { p_franquia: texto(c.franquia), p_placa: String(c.placa || ""),
+      p_preco: c.preco_particular === null || c.preco_particular === "" || c.preco_particular === undefined ? null : decimal(c.preco_particular),
+      p_quem: texto(c.quem) });
+  } else if (acao === "ficha") {
+    const { franquia, ...ficha } = c;
+    if (ficha.valor_veiculo !== undefined) ficha.valor_veiculo = decimal(ficha.valor_veiculo);
+    if (ficha.entrada !== undefined) ficha.entrada = decimal(ficha.entrada);
+    r = await chamar("shinkai_ficha", { p_franquia: texto(franquia), p_ficha: ficha });
+  } else return res.status(400).json({ erro: "Ação desconhecida." });
+  if (!r || !r.ok) return res.status(409).json({ erro: limpar((r && r.erro) || "Recusado."), lojista: r && r.lojista });
+  return res.status(200).json(r);
+}
+
+const RECURSOS = { estoque, custo, comprador, particular, "cliente-part": clienteParticular };
 
 module.exports = async function handler(req, res) {
   if (!URL_BASE || !ANON) {
     return res.status(500).json({ erro: "SUPABASE_URL ou SUPABASE_ANON_KEY não configurados." });
+  }
+
+  // O Shinkai chega sem login (0188): o preço particular mudado lá e a ficha passada lá. Vem antes da sessão, como o
+  // webhook do ZapSign; o que segura é o SHINKAI_WEBHOOK_SEGREDO (do lado de lá) e o IA_SEGREDO (do lado do banco).
+  if (String(req.query.recurso || "") === "shinkai-webhook") {
+    try { return await shinkaiWebhook(req, res); }
+    catch (e) { return res.status(502).json({ erro: "Falhou." }); }
   }
 
   const tok = tokenDe(req);

@@ -32970,6 +32970,7 @@ function destinosPara(perfil) {
    * custo (o banco o barra, `fora_vendedor`). O gerente vê a área junto das outras. */
   const PARTICULAR = [
     { id: "part_vitrine", rot: "Vitrine", curto: "Vitrine", area: "particular", icone: "estoque", principal: true },
+    { id: "part_clientes", rot: "Clientes", curto: "Clientes", area: "particular", icone: "leads", principal: true },
     gerente ? { id: "part_fora", rot: "Carros fora do estoque", curto: "Fora", area: "particular", icone: "estoque" } : null,
     { id: "part_fichas", rot: "Fichas de financiamento", curto: "Fichas", area: "particular", icone: "financeiro", principal: true },
   ];
@@ -33265,10 +33266,35 @@ function VitrineParticular({ dados, recarregar, aoFicha }) {
   );
 }
 
+/* O preço de lojista do carro de fora do estoque (0188, o Derek: "precisa ter preço de lojista adicionado"). */
+function PrecoLojistaFora({ c, aoMudar }) {
+  const [ed, setEd] = useState(null);
+  const [erro, setErro] = useState("");
+  const gravar = async () => {
+    setErro("");
+    try { await partApi(`/api/veiculo?recurso=particular&acao=decidir&id=${c.vitrine_id}`, "PATCH", { estado: c.estado, preco_lojista: ed === "" ? null : numeroBR(ed) }); setEd(null); aoMudar(); }
+    catch (e) { setErro(e.message); }
+  };
+  if (ed !== null) return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+      <span style={{ color: C.mute }}>Lojista</span>
+      <input autoFocus className="w-28 rounded-md border px-2 py-0.5 outline-none" style={inputSty} value={ed} onChange={(e) => setEd(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") gravar(); }} />
+      <button onClick={gravar} className="font-semibold" style={{ color: C.roxo }}>gravar</button><button onClick={() => setEd(null)} style={{ color: C.mute }}>cancelar</button>
+      {erro && <span style={{ color: C.laranja }}>{erro}</span>}
+    </div>
+  );
+  return (
+    <div className="text-[12.5px]"><span style={{ color: C.mute }}>Lojista: </span>
+      {c.preco_lojista != null ? <b>{brl(c.preco_lojista)}</b> : <span style={{ color: C.laranja }}>a definir</span>}
+      <button onClick={() => setEd(c.preco_lojista != null ? centavosBR(c.preco_lojista) : "")} className="ml-2 font-semibold" style={{ color: C.roxo }}>{c.preco_lojista != null ? "mudar" : "definir"}</button></div>
+  );
+}
+
 function ForaDoEstoque({ dados, recarregar }) {
   const [q, setQ] = useState("");
   const [cand, setCand] = useState(null);
   const [preco, setPreco] = useState({});
+  const [precoLoj, setPrecoLoj] = useState({});
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const lista = (dados.carros || []).filter((c) => c.origem !== "estoque");
@@ -33281,17 +33307,19 @@ function ForaDoEstoque({ dados, recarregar }) {
   const por = async (a) => {
     setErro(""); setAviso("");
     try {
-      await partApi("/api/veiculo?recurso=particular&acao=propor", "POST", { atendimento_id: a.id, preco: preco[a.id] ? numeroBR(preco[a.id]) : null });
-      setAviso(preco[a.id] ? "Carro aprovado e na vitrine." : "Carro adicionado como pendente — defina o preço para aprovar.");
+      const v = (a.veiculo || [])[0] || {};
+      const loj = precoLoj[a.id] !== undefined ? precoLoj[a.id] : (v.preco_pedido || v.valor_por ? centavosBR(v.preco_pedido || v.valor_por) : "");
+      await partApi("/api/veiculo?recurso=particular&acao=propor", "POST", { atendimento_id: a.id,
+        preco: preco[a.id] ? numeroBR(preco[a.id]) : null, preco_lojista: loj ? numeroBR(loj) : null });
+      setAviso(preco[a.id] && loj ? "Carro aprovado e na vitrine." : "Carro adicionado como pendente — defina os dois preços para aprovar.");
       recarregar(); buscar();
     } catch (e) { setErro(e.message); }
   };
   const decidir = async (c, estado) => {
     setErro("");
     let corpo = { estado };
-    if (estado === "aprovado" && c.preco == null) {
-      const p = window.prompt(`Preço para particular de ${c.carro || "este carro"}:`);
-      if (!p) return; corpo.preco = numeroBR(p);
+    if (estado === "aprovado" && (c.preco == null || c.preco_lojista == null)) {
+      setErro("Para aprovar, defina o preço de lojista e o preço particular no cartão."); return;
     }
     if (estado === "recusado" || estado === "retirado") {
       const m = window.prompt(estado === "retirado" ? "Por que sai da vitrine? (vendido, devolvido ao dono…)" : "Por que não entra?");
@@ -33316,7 +33344,8 @@ function ForaDoEstoque({ dados, recarregar }) {
                   <span className="ml-auto text-[12px] font-semibold" style={{ color: c.estado === "aprovado" ? C.verde : C.laranja }}>{c.estado}</span>
                 </div>
                 <div className="mt-1"><PrecoParticular c={c} podeMudar aoMudar={recarregar} /></div>
-                <div className="text-[12px]" style={{ color: C.mute }}>FIPE {brl(c.fipe)}{c.preco_lojista != null ? ` · lojista ${brl(c.preco_lojista)}` : ""}</div>
+                <PrecoLojistaFora c={c} aoMudar={recarregar} />
+                <div className="text-[12px]" style={{ color: C.mute }}>FIPE {brl(c.fipe)}</div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {c.estado !== "aprovado" && <button onClick={() => decidir(c, "aprovado")} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.verde, color: "#fff" }}>Aprovar</button>}
                   {c.estado === "pendente" && <button onClick={() => decidir(c, "recusado")} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Recusar</button>}
@@ -33347,7 +33376,9 @@ function ForaDoEstoque({ dados, recarregar }) {
                 <div className="text-[12px]" style={{ color: C.mute }}>{a.cliente_nome || "—"} · {a.negociador_nome || "—"} · {String(a.status || "").replace(/_/g, " ")}
                   {a.consignado_valor ? ` · estimado ${brl(a.consignado_valor)}` : ""}{v.fipe_valor ? ` · FIPE ${brl(v.fipe_valor)}` : ""}{loj ? ` · lojista ${brl(loj)}` : ""}</div>
                 {!v.placa && <div className="text-[11.5px]" style={{ color: C.laranja }}>Sem ficha do carro: a vitrine não vai mostrar placa nem fotos.</div>}
-                <div className="mt-2 flex items-center gap-1.5">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <input className="w-32 rounded-md border px-2 py-1 text-[13px] outline-none" style={inputSty} placeholder="preço lojista"
+                    value={precoLoj[a.id] !== undefined ? precoLoj[a.id] : (loj ? centavosBR(loj) : "")} onChange={(e) => setPrecoLoj({ ...precoLoj, [a.id]: e.target.value })} />
                   <input className="w-32 rounded-md border px-2 py-1 text-[13px] outline-none" style={inputSty} placeholder="preço particular"
                     value={preco[a.id] || ""} onChange={(e) => setPreco({ ...preco, [a.id]: e.target.value })} />
                   <button onClick={() => por(a)} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>{preco[a.id] ? "Aprovar e pôr" : "Pôr como pendente"}</button>
@@ -33392,7 +33423,7 @@ function FichaFinanciamento({ inicial, aoFechar, aoMudar }) {
   };
   useEffect(() => { if (id) ler(id).catch((e) => setErro(e.message)); }, []);
   const dado = (k, v) => setF((x) => ({ ...x, dados: { ...x.dados, [k]: v } }));
-  const corpo = () => ({ estoque_id: f.estoque_id || null, vitrine_id: f.vitrine_id || null, carro: f.carro, placa: f.placa,
+  const corpo = () => ({ estoque_id: f.estoque_id || null, vitrine_id: f.vitrine_id || null, cliente_id: f.cliente_id || null, carro: f.carro, placa: f.placa,
     valor_veiculo: f.valor_veiculo === "" ? null : numeroBR(f.valor_veiculo), entrada: f.entrada === "" ? 0 : numeroBR(f.entrada), prazo_meses: f.prazo_meses, dados: f.dados });
   const salvar = async (calado) => {
     setErro(""); if (!calado) setAviso("");
@@ -33610,6 +33641,480 @@ function FichasParticular({ eu, abrir, recarregarRef }) {
   );
 }
 
+/* ===================== O CRM DOS CLIENTES PARTICULARES (0187, 30/11/2026) =====================
+ * O Derek: "um controle pra saber informações de cada cliente. se já passou ficha ou não. quais interesses deles,
+ * qual o momento do cliente. pesquisa do cliente. ETC. um perfil bem completo pra poder trabalhar a venda".
+ * Quadro por etapa (ou lista), e o perfil numa janela: contato, momento, o que procura, pagamento, troca, pesquisa,
+ * carros de interesse (com as sugestões da vitrine que batem com o que ele procura), fichas e histórico. O que se
+ * filtra tem coluna; o resto mora em `perfil` (jsonb), para a lista de perguntas mudar sem migração. */
+const ETAPAS_CLI = [
+  ["novo", "Novo", C.mute], ["em_contato", "Em contato", "#1D5FA8"], ["visita", "Visita", "#8A5A00"],
+  ["negociando", "Negociando", C.roxo], ["ficha", "Ficha", "#0E7490"], ["comprou", "Comprou", C.verde], ["perdido", "Perdido", C.laranja],
+];
+const MOMENTO_CLI = { agora: "Compra agora", "30_dias": "Até 30 dias", "90_dias": "Até 3 meses", pesquisando: "Só pesquisando" };
+const TEMP_CLI = { quente: ["Quente", "#C2261A", "#FCE8E5"], morno: ["Morno", "#8A5A00", "#FBF1DD"], frio: ["Frio", "#1D5FA8", "#E7F0FB"] };
+const ORIGENS_CLI = ["WhatsApp", "Instagram", "Facebook", "Indicação", "Passou na loja", "Site", "Shinkai", "Outro"];
+const PERDA_CLI = ["Comprou em outro lugar", "Crédito recusado", "Desistiu de comprar", "Sem o carro que ele quer", "Não responde mais", "Outro"];
+const FICHA_EST = { rascunho: "rascunho", enviada: "enviada", em_analise: "em análise", aprovada: "aprovada", recusada: "recusada", cancelada: "cancelada" };
+/* As perguntas do perfil, por bloco. [chave, rótulo, tipo, opções?]. Quem acrescentar pergunta acrescenta aqui. */
+const PERFIL_CLI = [
+  ["interesse", "O que procura", [
+    ["tipos", "Tipo de carro", "multi", ["Hatch", "Sedã", "SUV", "Picape", "Utilitário", "Moto"]],
+    ["modelos", "Marcas e modelos", "texto"], ["ano_de", "Ano a partir de", "num"], ["ano_ate", "Ano até", "num"],
+    ["km_max", "KM até", "num"], ["cambio", "Câmbio", "um", ["Manual", "Automático", "Tanto faz"]],
+    ["combustivel", "Combustível", "um", ["Flex", "Gasolina", "Diesel", "Híbrido/Elétrico", "Tanto faz"]],
+    ["cor", "Cor", "texto"], ["opcionais", "Opcionais que fazem questão", "texto"],
+  ]],
+  ["pagamento", "Pagamento", [
+    ["forma", "Forma", "um", ["À vista", "Financiado", "Consórcio", "Parte à vista + financiado"]],
+    ["entrada", "Entrada disponível (R$)", "texto"], ["parcela", "Parcela máxima (R$)", "texto"],
+    ["renda", "Renda aproximada (R$)", "texto"], ["profissao", "Profissão", "texto"],
+    ["restricao", "Nome com restrição?", "um", ["Não", "Sim", "Não sabe"]],
+    ["credito", "Já tem crédito aprovado?", "um", ["Não", "Sim, em banco", "Sim, consórcio contemplado"]],
+  ]],
+  ["troca", "Carro na troca", [
+    ["tem", "Tem carro para dar na troca?", "um", ["Não", "Sim"]],
+    ["carro", "Qual (modelo e ano)", "texto"], ["km", "KM", "texto"], ["quitado", "Situação", "um", ["Quitado", "Financiado", "Com débitos"]],
+    ["espera", "Quanto espera pelo carro (R$)", "texto"],
+  ]],
+  ["pesquisa", "Pesquisa do cliente", [
+    ["uso", "Para que vai usar o carro", "area"], ["quem", "Quem vai usar e quem decide", "texto"],
+    ["porque", "Por que está comprando agora", "area"], ["atual", "Carro que tem hoje", "texto"],
+    ["pesa", "O que mais pesa na escolha", "multi", ["Preço", "Parcela", "Ano", "KM", "Estado", "Consumo", "Espaço", "Câmbio", "Marca"]],
+    ["outras_lojas", "Já viu carros em outras lojas? Onde e por quanto", "area"],
+    ["objecoes", "Objeções e receios", "area"], ["obs", "Outras observações", "area"],
+  ]],
+];
+const RX_AUT_CLI = /aut|cvt|dsg|tiptronic|at\b/i;
+/* Carro da vitrine que bate com o que o cliente procura: preço na faixa, ano, KM, câmbio e, se ele disse modelos,
+ * ao menos uma palavra deles no nome. Devolve a nota (quanto mais critérios, mais alto) ou -1 se algum falhou. */
+function casaComCliente(car, cli) {
+  const i = (cli.perfil && cli.perfil.interesse) || {};
+  const valor = car.preco != null ? Number(car.preco) : car.fipe != null ? Number(car.fipe) : null;
+  let nota = 0;
+  if (cli.preco_max != null && valor != null) { if (valor > Number(cli.preco_max) * 1.05) return -1; nota++; }
+  if (cli.preco_min != null && valor != null) { if (valor < Number(cli.preco_min) * 0.9) return -1; nota++; }
+  const ano = Number(car.ano_modelo || car.ano_fabricacao || 0);
+  if (i.ano_de && ano) { if (ano < Number(i.ano_de)) return -1; nota++; }
+  if (i.ano_ate && ano) { if (ano > Number(i.ano_ate)) return -1; nota++; }
+  if (i.km_max && car.km) { if (Number(car.km) > Number(String(i.km_max).replace(/\D/g, ""))) return -1; nota++; }
+  if (i.cambio === "Automático" || i.cambio === "Manual") {
+    const aut = RX_AUT_CLI.test(`${car.cambio || ""} ${car.carro || ""}`);
+    if ((i.cambio === "Automático") !== aut) return -1; nota++;
+  }
+  const pal = String(i.modelos || "").toLowerCase().split(/[\s,;/]+/).filter((p) => p.length >= 2);
+  if (pal.length) { if (!pal.some((p) => String(car.carro || "").toLowerCase().indexOf(p) >= 0)) return -1; nota += 2; }
+  return nota;
+}
+const diaBRcli = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "");
+const hojeCli = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const fichaDoCliente = (cli) => {
+  const fs = (cli.ficha_financiamento || []).slice().sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em)));
+  return fs[0] || null;
+};
+
+function PerguntaCli({ q, valor, mudar }) {
+  const [k, rot, tipo, ops] = q;
+  if (tipo === "um" || tipo === "multi") {
+    const lista = tipo === "multi" ? (Array.isArray(valor) ? valor : []) : valor;
+    return (
+      <div className="sm:col-span-3">
+        <div className="text-[11.5px]" style={{ color: C.mute }}>{rot}</div>
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {ops.map((o) => {
+            const sel = tipo === "multi" ? lista.indexOf(o) >= 0 : lista === o;
+            return <button key={o} type="button" onClick={() => mudar(tipo === "multi" ? (sel ? lista.filter((x) => x !== o) : lista.concat([o])) : (sel ? "" : o))}
+              className="rounded-full border px-2.5 py-0.5 text-[12.5px]" style={{ borderColor: sel ? C.roxo : C.line, background: sel ? C.roxoFraco : "#fff", color: sel ? C.roxo : C.ink, fontWeight: sel ? 600 : 400 }}>{o}</button>;
+          })}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <label className={tipo === "area" ? "sm:col-span-3" : tipo === "texto" ? "sm:col-span-2" : ""}>
+      <span className="text-[11.5px]" style={{ color: C.mute }}>{rot}</span>
+      {tipo === "area"
+        ? <textarea rows={2} className={rhInput} style={inputSty} value={valor || ""} onChange={(e) => mudar(e.target.value)} />
+        : <input className={rhInput} style={inputSty} inputMode={tipo === "num" ? "numeric" : undefined} value={valor || ""} onChange={(e) => mudar(e.target.value)} />}
+    </label>
+  );
+}
+
+function PerfilClienteParticular({ id, vitrine, aoFechar, aoMudar, aoFicha }) {
+  const [c, setC] = useState(null);
+  const [eu, setEu] = useState({});
+  const [sujo, setSujo] = useState(false);
+  const [erro, setErro] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [contato, setContato] = useState({ tipo: "whatsapp", texto: "", proximo: "" });
+  const [addCarro, setAddCarro] = useState("");
+  const [perda, setPerda] = useState(null);
+  const ler = async () => { const d = await partApi(`/api/veiculo?recurso=cliente-part&id=${id}`); setC(d.cliente); setEu(d.eu || {}); setSujo(false); };
+  useEffect(() => { ler().catch((e) => setErro(e.message)); }, [id]);
+  if (!c) return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(20,10,30,0.45)" }} onClick={aoFechar}>
+      <div className="rounded-xl bg-white p-5 text-[13px]" style={{ color: erro ? C.laranja : C.mute }}>{erro || "Abrindo o cliente…"}</div>
+    </div>
+  );
+  const mudar = (o) => { setC((x) => ({ ...x, ...o })); setSujo(true); };
+  const mudarPerfil = (bloco, k, v) => { setC((x) => ({ ...x, perfil: { ...(x.perfil || {}), [bloco]: { ...((x.perfil || {})[bloco] || {}), [k]: v } } })); setSujo(true); };
+  const salvar = async (extra) => {
+    setErro(""); setAviso("");
+    try {
+      await partApi(`/api/veiculo?recurso=cliente-part&id=${id}`, "PATCH", {
+        nome: c.nome, telefone: c.telefone, email: c.email, cidade: c.cidade, uf: c.uf, origem: c.origem, indicado_por: c.indicado_por,
+        momento: c.momento, temperatura: c.temperatura, preco_min: c.preco_min, preco_max: c.preco_max, perfil: c.perfil, carros: c.carros,
+        proximo_contato: c.proximo_contato, ...(extra || {}),
+      });
+      await ler(); aoMudar(); setAviso("Salvo.");
+      return true;
+    } catch (e) { setErro(e.message); return false; }
+  };
+  const etapa = async (e) => {
+    if (e === "perdido") { setPerda(""); return; }
+    if (await salvar({ etapa: e })) setAviso(`Agora em ${ETAPAS_CLI.find((x) => x[0] === e)[1]}.`);
+  };
+  const registrar = async () => {
+    setErro("");
+    try {
+      if (sujo) await salvar();
+      await partApi(`/api/veiculo?recurso=cliente-part&id=${id}&acao=contato`, "POST",
+        { tipo: contato.tipo, texto: contato.texto, ...(contato.proximo ? { proximo_contato: contato.proximo } : {}) });
+      setContato({ tipo: contato.tipo, texto: "", proximo: "" }); await ler(); aoMudar(); setAviso("Contato registrado.");
+    } catch (e) { setErro(e.message); }
+  };
+  const fechar = () => { if (sujo && !window.confirm("Há mudanças não salvas. Fechar assim mesmo?")) return; aoFechar(); };
+  const carros = Array.isArray(c.carros) ? c.carros : [];
+  const jaTem = new Set(carros.map((x) => x.estoque_id || x.vitrine_id));
+  const visiveis = (vitrine || []).filter((v) => v.origem === "estoque" || v.estado === "aprovado");
+  const sugestoes = visiveis.map((v) => [v, casaComCliente(v, c)]).filter(([v, n]) => n > 0 && !jaTem.has(v.estoque_id || v.vitrine_id))
+    .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v]) => v);
+  const poeCarro = (v, reacao) => mudar({ carros: carros.concat([{ estoque_id: v.estoque_id || null, vitrine_id: v.vitrine_id || null,
+    carro: [v.carro, anoPart(v)].filter(Boolean).join(" "), placa: v.placa || "", preco: v.preco, em: new Date().toISOString(), reacao: reacao || "" }]) });
+  const reacao = (i, r) => mudar({ carros: carros.map((x, j) => (j === i ? { ...x, reacao: x.reacao === r ? "" : r } : x)) });
+  const fichas = (c.ficha_financiamento || []).slice().sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em)));
+  const pg = (c.perfil && c.perfil.pagamento) || {};
+  const passarFicha = () => {
+    const car = carros[0];
+    aoFicha({
+      cliente_id: c.id, carro: car ? car.carro : "", placa: car ? car.placa : "", estoque_id: car ? car.estoque_id : null, vitrine_id: car ? car.vitrine_id : null,
+      valor_veiculo: car && car.preco != null ? centavosBR(car.preco) : "", entrada: pg.entrada || "",
+      dados: { nome: c.nome, telefone: c.telefone || "", email: c.email || "", cidade: c.cidade || "", uf: c.uf || "", profissao: pg.profissao || "", renda: pg.renda || "" },
+    });
+  };
+  const [rotEt, corEt] = (ETAPAS_CLI.find((x) => x[0] === c.etapa) || ETAPAS_CLI[0]).slice(1);
+  const hist = (Array.isArray(c.historico) ? c.historico : []).slice().reverse();
+  const bloco = "rounded-xl border p-3";
+  const titulo = "mb-2 text-[13px] font-bold";
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" style={{ background: "rgba(20,10,30,0.45)" }} onClick={(e) => { if (e.target === e.currentTarget) fechar(); }}>
+      <div className="flex h-full w-full max-w-[920px] flex-col overflow-y-auto" style={{ background: C.bg }}>
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b px-4 py-2.5" style={{ background: "#fff", borderColor: C.line }}>
+          <input className="min-w-0 flex-1 rounded-md border-0 px-1 text-[18px] font-bold outline-none" value={c.nome || ""} onChange={(e) => mudar({ nome: e.target.value })} />
+          <span className="rounded px-2 py-0.5 text-[12px] font-bold" style={{ color: corEt, background: C.bg }}>{rotEt}</span>
+          {sujo && <BotaoPrimario onClick={() => salvar()}>Salvar</BotaoPrimario>}
+          <button onClick={fechar} className="text-[13px]" style={{ color: C.mute }}>Fechar</button>
+        </div>
+        <div className="grid gap-3 p-4">
+          {(erro || aviso) && <div className="text-[13px]" style={{ color: erro ? C.laranja : C.verde }}>{erro || aviso}</div>}
+          {!c.vendedor_id && <div className="flex items-center gap-2 rounded-lg p-2.5 text-[13px]" style={{ background: "#FBF1DD" }}>Cliente sem vendedor.
+            <button onClick={() => salvar({ tomar: true })} className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>Ficar com ele</button></div>}
+
+          <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr]">
+            <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+              <div className={titulo}>Contato</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <label className="sm:col-span-2"><span className="text-[11.5px]" style={{ color: C.mute }}>Telefone (WhatsApp)</span>
+                  <input className={rhInput} style={inputSty} value={c.telefone || ""} onChange={(e) => mudar({ telefone: e.target.value })} /></label>
+                <div className="flex items-end gap-1.5">
+                  {c.telefone && <a href={zap(c.telefone, `Oi ${String(c.nome || "").split(" ")[0]}, tudo bem?`)} target="_blank" rel="noopener" className="rounded-md border px-2.5 py-1.5 text-[12.5px] font-semibold" style={{ borderColor: C.line, color: C.verde }}>WhatsApp</a>}
+                  {c.telefone && <a href={`tel:${String(c.telefone).replace(/\D/g, "")}`} className="rounded-md border px-2.5 py-1.5 text-[12.5px]" style={{ borderColor: C.line }}>Ligar</a>}
+                </div>
+                <label className="sm:col-span-2"><span className="text-[11.5px]" style={{ color: C.mute }}>E-mail</span>
+                  <input className={rhInput} style={inputSty} value={c.email || ""} onChange={(e) => mudar({ email: e.target.value })} /></label>
+                <label><span className="text-[11.5px]" style={{ color: C.mute }}>Origem</span>
+                  <select className={rhInput} style={inputSty} value={c.origem || ""} onChange={(e) => mudar({ origem: e.target.value })}>
+                    <option value="">—</option>{ORIGENS_CLI.map((o) => <option key={o}>{o}</option>)}</select></label>
+                <label className="sm:col-span-2"><span className="text-[11.5px]" style={{ color: C.mute }}>Cidade</span>
+                  <input className={rhInput} style={inputSty} value={c.cidade || ""} onChange={(e) => mudar({ cidade: e.target.value })} /></label>
+                <label><span className="text-[11.5px]" style={{ color: C.mute }}>UF</span>
+                  <input className={rhInput} style={inputSty} value={c.uf || ""} onChange={(e) => mudar({ uf: e.target.value })} /></label>
+                {c.origem === "Indicação" && <label className="sm:col-span-3"><span className="text-[11.5px]" style={{ color: C.mute }}>Quem indicou</span>
+                  <input className={rhInput} style={inputSty} value={c.indicado_por || ""} onChange={(e) => mudar({ indicado_por: e.target.value })} /></label>}
+              </div>
+              <div className="mt-2 text-[12px]" style={{ color: C.mute }}>Vendedor: {c.vendedor_nome || "—"} · desde {diaBRcli(c.criado_em)}</div>
+            </div>
+
+            <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+              <div className={titulo}>Momento do cliente</div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(MOMENTO_CLI).map(([k, r]) => (
+                  <button key={k} onClick={() => mudar({ momento: c.momento === k ? null : k })} className="rounded-full border px-2.5 py-0.5 text-[12.5px]"
+                    style={{ borderColor: c.momento === k ? C.roxo : C.line, background: c.momento === k ? C.roxoFraco : "#fff", fontWeight: c.momento === k ? 600 : 400 }}>{r}</button>
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {Object.entries(TEMP_CLI).map(([k, [r, cor, fundo]]) => (
+                  <button key={k} onClick={() => mudar({ temperatura: c.temperatura === k ? null : k })} className="rounded-full border px-2.5 py-0.5 text-[12.5px] font-semibold"
+                    style={{ borderColor: c.temperatura === k ? cor : C.line, background: c.temperatura === k ? fundo : "#fff", color: cor }}>{r}</button>
+                ))}
+              </div>
+              <div className="mt-3 text-[11.5px]" style={{ color: C.mute }}>Etapa</div>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {ETAPAS_CLI.map(([k, r, cor]) => (
+                  <button key={k} onClick={() => k !== c.etapa && etapa(k)} className="rounded-md border px-2 py-0.5 text-[12px]"
+                    style={{ borderColor: c.etapa === k ? cor : C.line, color: cor, fontWeight: c.etapa === k ? 700 : 500 }}>{r}</button>
+                ))}
+              </div>
+              {perda !== null && (
+                <div className="mt-2 rounded-lg p-2" style={{ background: "#FCEDE6" }}>
+                  <div className="text-[12.5px] font-semibold">Por que perdeu?</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">{PERDA_CLI.map((m) => <button key={m} onClick={() => setPerda(m)} className="rounded-full border px-2 py-0.5 text-[12px]"
+                    style={{ borderColor: perda === m ? C.laranja : C.line, background: "#fff" }}>{m}</button>)}</div>
+                  <div className="mt-1.5 flex gap-2"><button disabled={!perda} onClick={async () => { if (await salvar({ etapa: "perdido", motivo_perda: perda })) setPerda(null); }}
+                    className="rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: perda ? C.laranja : C.line, color: "#fff" }}>Marcar como perdido</button>
+                    <button onClick={() => setPerda(null)} className="text-[12px]" style={{ color: C.mute }}>cancelar</button></div>
+                </div>
+              )}
+              {c.etapa === "perdido" && c.motivo_perda && <div className="mt-1.5 text-[12px]" style={{ color: C.laranja }}>Perdido: {c.motivo_perda}</div>}
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label><span className="text-[11.5px]" style={{ color: C.mute }}>Quer gastar de (R$)</span>
+                  <input className={rhInput} style={inputSty} value={c.preco_min ?? ""} onChange={(e) => mudar({ preco_min: e.target.value === "" ? null : numeroBR(e.target.value) })} /></label>
+                <label><span className="text-[11.5px]" style={{ color: C.mute }}>até (R$)</span>
+                  <input className={rhInput} style={inputSty} value={c.preco_max ?? ""} onChange={(e) => mudar({ preco_max: e.target.value === "" ? null : numeroBR(e.target.value) })} /></label>
+              </div>
+            </div>
+          </div>
+
+          <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+            <div className={titulo}>Próximo passo</div>
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span style={{ color: C.mute }}>Próximo contato:</span>
+              <input type="date" className="rounded-md border px-2 py-1 outline-none" style={inputSty} value={c.proximo_contato || ""} onChange={(e) => mudar({ proximo_contato: e.target.value })} />
+              {c.proximo_contato && c.proximo_contato <= hojeCli() && <span className="font-semibold" style={{ color: C.laranja }}>{c.proximo_contato < hojeCli() ? "venceu" : "é hoje"}</span>}
+              {c.ultimo_contato_em && <span style={{ color: C.mute }}>· último contato {new Date(c.ultimo_contato_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</span>}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {[["whatsapp", "WhatsApp"], ["ligacao", "Ligação"], ["visita", "Visita"], ["proposta", "Proposta"], ["anotacao", "Anotação"]].map(([k, r]) => (
+                <button key={k} onClick={() => setContato({ ...contato, tipo: k })} className="rounded-md border px-2 py-0.5 text-[12.5px]"
+                  style={{ borderColor: contato.tipo === k ? C.roxo : C.line, color: contato.tipo === k ? C.roxo : C.ink, fontWeight: contato.tipo === k ? 600 : 400 }}>{r}</button>
+              ))}
+            </div>
+            <textarea rows={2} className={`${rhInput} mt-2`} style={inputSty} placeholder="O que foi falado, o que ficou combinado…" value={contato.texto} onChange={(e) => setContato({ ...contato, texto: e.target.value })} />
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+              <span style={{ color: C.mute }}>Falar de novo em</span>
+              <input type="date" className="rounded-md border px-2 py-1 outline-none" style={inputSty} value={contato.proximo} onChange={(e) => setContato({ ...contato, proximo: e.target.value })} />
+              <button onClick={registrar} className="rounded-md px-3 py-1.5 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>Registrar</button>
+            </div>
+          </div>
+
+          {PERFIL_CLI.map(([bk, bt, qs]) => (
+            <div key={bk} className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+              <div className={titulo}>{bt}</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {qs.filter((q) => bk !== "troca" || q[0] === "tem" || ((c.perfil || {}).troca || {}).tem === "Sim").map((q) => (
+                  <PerguntaCli key={q[0]} q={q} valor={((c.perfil || {})[bk] || {})[q[0]]} mudar={(v) => mudarPerfil(bk, q[0], v)} />
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+            <div className={titulo}>Carros de interesse</div>
+            {!carros.length && <div className="text-[13px]" style={{ color: C.mute }}>Nenhum ainda.</div>}
+            <div className="grid gap-1.5">
+              {carros.map((x, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <b>{x.carro}</b><span style={{ color: C.mute }}>{x.placa}{x.preco != null ? ` · ${brl(x.preco)}` : ""} · {diaBRcli(x.em)}</span>
+                  <span className="ml-auto flex gap-1">{[["gostou", "gostou"], ["visitou", "veio ver"], ["nao", "não gostou"]].map(([k, r]) => (
+                    <button key={k} onClick={() => reacao(i, k)} className="rounded border px-1.5 text-[11.5px]" style={{ borderColor: x.reacao === k ? C.roxo : C.line, color: x.reacao === k ? C.roxo : C.mute }}>{r}</button>))}
+                    <button onClick={() => mudar({ carros: carros.filter((_, j) => j !== i) })} className="px-1 text-[12px]" style={{ color: C.laranja }}>tirar</button></span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <select className="min-w-0 flex-1 rounded-md border px-2 py-1 text-[13px] outline-none" style={inputSty} value={addCarro} onChange={(e) => setAddCarro(e.target.value)}>
+                <option value="">Pôr um carro da vitrine…</option>
+                {visiveis.map((v) => <option key={v.id} value={v.id}>{v.carro} {anoPart(v)} · {v.placa || "—"} · {v.preco != null ? brl(v.preco) : "a definir"}</option>)}
+              </select>
+              <button disabled={!addCarro} onClick={() => { const v = visiveis.find((x) => x.id === addCarro); if (v) poeCarro(v); setAddCarro(""); }}
+                className="rounded-md border px-2.5 text-[12.5px] font-semibold" style={{ borderColor: C.line }}>Pôr</button>
+            </div>
+            {!!sugestoes.length && (
+              <div className="mt-3">
+                <div className="text-[12px] font-semibold" style={{ color: C.roxo }}>Na vitrine, batem com o que ele procura</div>
+                <div className="mt-1 grid gap-1">
+                  {sugestoes.map((v) => (
+                    <div key={v.id} className="flex flex-wrap items-center gap-2 text-[13px]">
+                      <span>{v.carro} {anoPart(v)}</span><span style={{ color: C.mute }}>{[kmPart(v), v.cambio].filter(Boolean).join(" · ")} · {v.preco != null ? brl(v.preco) : "a definir"}</span>
+                      <button onClick={() => poeCarro(v)} className="ml-auto text-[12px] font-semibold" style={{ color: C.roxo }}>pôr no perfil</button>
+                      <button onClick={() => copiarPart(textoAnuncioPart(v)).then((ok) => ok && setAviso("Anúncio copiado."))} className="text-[12px]" style={{ color: C.mute }}>copiar anúncio</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+            <div className="flex flex-wrap items-center gap-2"><div className={titulo} style={{ margin: 0 }}>Fichas de financiamento</div>
+              <span className="text-[12px] font-semibold" style={{ color: fichas.length ? C.verde : C.mute }}>{fichas.length ? `${fichas.length} ficha${fichas.length > 1 ? "s" : ""}` : "ainda não passou ficha"}</span>
+              <button onClick={passarFicha} className="ml-auto rounded-md px-2.5 py-1 text-[12.5px] font-semibold" style={{ background: C.roxo, color: "#fff" }}>Passar ficha</button></div>
+            <div className="mt-2 grid gap-1">
+              {fichas.map((f) => (
+                <button key={f.id} onClick={() => aoFicha({ id: f.id })} className="flex flex-wrap gap-2 text-left text-[13px]">
+                  <span>{diaBRcli(f.criado_em)}</span><b>{FICHA_EST[f.estado] || f.estado}</b>{f.banco && <span style={{ color: C.mute }}>{f.banco}</span>}
+                  <span className="ml-auto text-[12px]" style={{ color: C.roxo }}>abrir</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={bloco} style={{ borderColor: C.line, background: "#fff" }}>
+            <div className={titulo}>Histórico</div>
+            <div className="grid gap-1.5">
+              {hist.map((h, i) => (
+                <div key={i} className="text-[13px]"><span style={{ color: C.mute }}>{new Date(h.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} · {h.por_nome || "—"} · {h.tipo}</span>
+                  {h.texto && <div style={{ whiteSpace: "pre-wrap" }}>{h.texto}</div>}</div>
+              ))}
+            </div>
+          </div>
+          {eu.gerente && <button onClick={async () => { if (!window.confirm(`Apagar o cliente ${c.nome}? Não tem volta.`)) return;
+            try { await partApi(`/api/veiculo?recurso=cliente-part&id=${id}`, "DELETE"); aoMudar(); aoFechar(); } catch (e) { setErro(e.message); } }}
+            className="justify-self-start text-[12px]" style={{ color: C.laranja }}>Apagar cliente</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NovoClienteParticular({ aoFechar, aoCriar }) {
+  const [f, setF] = useState({ nome: "", telefone: "", origem: "" });
+  const [erro, setErro] = useState("");
+  const [existe, setExiste] = useState(null);
+  const criar = async () => {
+    setErro(""); setExiste(null);
+    try { const d = await partApi("/api/veiculo?recurso=cliente-part", "POST", f); aoCriar(d.id); }
+    catch (e) { setErro(e.message); if (e.dados && e.dados.existente) setExiste(e.dados.existente); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(20,10,30,0.45)" }} onClick={(e) => { if (e.target === e.currentTarget) aoFechar(); }}>
+      <div className="w-full max-w-[420px] rounded-2xl bg-white p-5">
+        <div className="text-[16px] font-bold">Novo cliente</div>
+        <div className="mt-3 grid gap-2">
+          <label><span className="text-[11.5px]" style={{ color: C.mute }}>Nome</span><input autoFocus className={rhInput} style={inputSty} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} /></label>
+          <label><span className="text-[11.5px]" style={{ color: C.mute }}>Telefone (WhatsApp)</span><input className={rhInput} style={inputSty} value={f.telefone} onChange={(e) => setF({ ...f, telefone: e.target.value })} /></label>
+          <label><span className="text-[11.5px]" style={{ color: C.mute }}>De onde veio</span>
+            <select className={rhInput} style={inputSty} value={f.origem} onChange={(e) => setF({ ...f, origem: e.target.value })}><option value="">—</option>{ORIGENS_CLI.map((o) => <option key={o}>{o}</option>)}</select></label>
+        </div>
+        {erro && <div className="mt-2 text-[13px]" style={{ color: C.laranja }}>{erro} {existe && <button onClick={() => aoCriar(existe)} className="font-semibold underline">Abrir</button>}</div>}
+        <div className="mt-3 flex gap-2"><BotaoPrimario disabled={!f.nome.trim()} onClick={criar}>Cadastrar e abrir</BotaoPrimario>
+          <button onClick={aoFechar} className="text-[13px]" style={{ color: C.mute }}>cancelar</button></div>
+      </div>
+    </div>
+  );
+}
+
+function CrmParticular({ vitrine, aoFicha, novoRef, recarregarRef }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState("");
+  const [vista, setVista] = useState(() => { try { return localStorage.getItem("vaapty:crm-part-vista") || "quadro"; } catch (e) { return "quadro"; } });
+  const [q, setQ] = useState("");
+  const [filtro, setFiltro] = useState("");
+  const [aberto, setAberto] = useState(null);
+  const [novo, setNovo] = useState(false);
+  const ler = () => partApi("/api/veiculo?recurso=cliente-part").then(setD).catch((e) => setErro(e.message));
+  useEffect(() => { ler(); if (novoRef) novoRef.current = () => setNovo(true); if (recarregarRef) recarregarRef.current = ler; }, []);
+  useEffect(() => { try { localStorage.setItem("vaapty:crm-part-vista", vista); } catch (e) {} }, [vista]);
+  if (!d) return <div className="text-[13px]" style={{ color: erro ? C.laranja : C.mute }}>{erro || "Carregando…"}</div>;
+  const hoje = hojeCli();
+  const chave = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const FILTROS = [
+    ["", "Todos", () => true],
+    ["hoje", "Falar hoje", (c) => c.proximo_contato && c.proximo_contato <= hoje && !["comprou", "perdido"].includes(c.etapa)],
+    ["quente", "Quentes", (c) => c.temperatura === "quente"],
+    ["agora", "Compra agora", (c) => c.momento === "agora"],
+    ["sem_ficha", "Sem ficha", (c) => !(c.ficha_financiamento || []).length && !["comprou", "perdido"].includes(c.etapa)],
+    ["sem_contato", "Sem contato há 3 dias", (c) => !["comprou", "perdido"].includes(c.etapa) && (!c.ultimo_contato_em || Date.now() - Date.parse(c.ultimo_contato_em) > 3 * 86400000)],
+    ["meus", "Sem vendedor", (c) => !c.vendedor_id],
+  ];
+  const fnFiltro = (FILTROS.find((x) => x[0] === filtro) || FILTROS[0])[2];
+  const lista = (d.clientes || []).filter((c) => fnFiltro(c) && (!q.trim() ||
+    chave(`${c.nome} ${c.telefone} ${c.cidade} ${JSON.stringify((c.perfil || {}).interesse || {})}`).indexOf(chave(q.trim())) >= 0));
+  const interesse = (c) => { const i = (c.perfil || {}).interesse || {}; return [i.modelos, (i.tipos || []).join("/"), i.cambio && i.cambio !== "Tanto faz" ? i.cambio : ""].filter(Boolean).join(" · "); };
+  const faixa = (c) => (c.preco_min != null || c.preco_max != null ? `${c.preco_min != null ? brl(c.preco_min) : "…"} a ${c.preco_max != null ? brl(c.preco_max) : "…"}` : "");
+  const cartao = (c) => {
+    const fi = fichaDoCliente(c);
+    const t = TEMP_CLI[c.temperatura];
+    const vence = c.proximo_contato && c.proximo_contato <= hoje && !["comprou", "perdido"].includes(c.etapa);
+    return (
+      <button key={c.id} onClick={() => setAberto(c.id)} className="grid w-full gap-0.5 rounded-lg border p-2.5 text-left" style={{ borderColor: vence ? C.laranja : C.line, background: "#fff" }}>
+        <div className="flex items-center gap-1.5"><b className="min-w-0 flex-1 truncate text-[13.5px]">{c.nome}</b>
+          {t && <span className="rounded px-1.5 text-[10.5px] font-bold" style={{ color: t[1], background: t[2] }}>{t[0]}</span>}</div>
+        {interesse(c) && <div className="truncate text-[12px]">{interesse(c)}</div>}
+        {faixa(c) && <div className="text-[12px]" style={{ color: C.mute }}>{faixa(c)}</div>}
+        <div className="flex flex-wrap gap-x-2 text-[11.5px]" style={{ color: C.mute }}>
+          {c.momento && <span>{MOMENTO_CLI[c.momento]}</span>}
+          <span style={{ color: fi ? C.verde : C.mute }}>{fi ? `ficha ${FICHA_EST[fi.estado] || fi.estado}` : "sem ficha"}</span>
+          {c.proximo_contato && <span style={{ color: vence ? C.laranja : C.mute, fontWeight: vence ? 700 : 400 }}>falar {diaBRcli(c.proximo_contato)}</span>}
+          {!c.vendedor_id && <span style={{ color: "#8A5A00" }}>sem vendedor</span>}
+        </div>
+      </button>
+    );
+  };
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <input className="w-60 rounded-lg border px-2.5 py-1.5 text-[13.5px] outline-none" style={inputSty} placeholder="Procurar nome, telefone, interesse…" value={q} onChange={(e) => setQ(e.target.value)} />
+        {FILTROS.map(([k, r, fn]) => {
+          const n = (d.clientes || []).filter(fn).length;
+          return <button key={k} onClick={() => setFiltro(k)} className="rounded-full border px-2.5 py-0.5 text-[12.5px]"
+            style={{ borderColor: filtro === k ? C.roxo : C.line, background: filtro === k ? C.roxoFraco : "#fff", fontWeight: filtro === k ? 600 : 400 }}>{r} <span style={{ color: C.mute }}>{n}</span></button>;
+        })}
+        <div className="ml-auto flex overflow-hidden rounded-lg border text-[12.5px]" style={{ borderColor: C.line }}>
+          {[["quadro", "Quadro"], ["lista", "Lista"]].map(([k, r]) => <button key={k} onClick={() => setVista(k)} className="px-2.5 py-1" style={{ background: vista === k ? C.roxoFraco : "#fff", fontWeight: vista === k ? 600 : 400 }}>{r}</button>)}
+        </div>
+      </div>
+      {!(d.clientes || []).length && <div className="rounded-xl border p-6 text-center text-[13.5px]" style={{ borderColor: C.line, background: "#fff", color: C.mute }}>Nenhum cliente ainda. Comece pelo "+ Cliente".</div>}
+      {vista === "quadro" ? (
+        <div className="flex gap-2 overflow-x-auto pb-2">
+          {ETAPAS_CLI.map(([k, r, cor]) => {
+            const col = lista.filter((c) => c.etapa === k);
+            return (
+              <div key={k} className="flex w-[230px] shrink-0 flex-col gap-1.5 rounded-xl p-2" style={{ background: "#EEEBF2" }}>
+                <div className="flex items-center gap-1.5 px-1 text-[12.5px] font-bold" style={{ color: cor }}>{r}<span style={{ color: C.mute, fontWeight: 400 }}>{col.length}</span></div>
+                {col.map(cartao)}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border" style={{ borderColor: C.line, background: "#fff" }}>
+          <table className="w-full text-[13px]">
+            <thead><tr className="text-left text-[11.5px]" style={{ color: C.mute }}>
+              {["Cliente", "Etapa", "Momento", "Procura", "Faixa", "Ficha", "Falar em", "Vendedor"].map((h) => <th key={h} className="px-3 py-2">{h}</th>)}</tr></thead>
+            <tbody>{lista.map((c) => {
+              const fi = fichaDoCliente(c); const et = ETAPAS_CLI.find((x) => x[0] === c.etapa) || ETAPAS_CLI[0];
+              return (
+                <tr key={c.id} onClick={() => setAberto(c.id)} className="cursor-pointer border-t" style={{ borderColor: C.line }}>
+                  <td className="px-3 py-2"><b>{c.nome}</b><div className="text-[11.5px]" style={{ color: C.mute }}>{c.telefone}</div></td>
+                  <td className="px-3 py-2 font-semibold" style={{ color: et[2] }}>{et[1]}</td>
+                  <td className="px-3 py-2">{MOMENTO_CLI[c.momento] || "—"}{c.temperatura ? ` · ${TEMP_CLI[c.temperatura][0]}` : ""}</td>
+                  <td className="px-3 py-2">{interesse(c) || "—"}</td><td className="px-3 py-2">{faixa(c) || "—"}</td>
+                  <td className="px-3 py-2" style={{ color: fi ? C.verde : C.mute }}>{fi ? FICHA_EST[fi.estado] || fi.estado : "não"}</td>
+                  <td className="px-3 py-2">{diaBRcli(c.proximo_contato) || "—"}</td><td className="px-3 py-2">{c.vendedor_nome || "—"}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
+      {novo && <NovoClienteParticular aoFechar={() => setNovo(false)} aoCriar={(id) => { setNovo(false); ler(); setAberto(id); }} />}
+      {aberto && <PerfilClienteParticular id={aberto} vitrine={vitrine} aoFechar={() => setAberto(null)} aoMudar={ler} aoFicha={aoFicha} />}
+    </>
+  );
+}
+
 function TelaParticular({ perfil, aba }) {
   const [dados, setDados] = useState(null);
   const [erro, setErro] = useState("");
@@ -33620,21 +34125,27 @@ function TelaParticular({ perfil, aba }) {
   const eu = (dados && dados.eu) || { papel: perfil && perfil.papel, gerente: perfil && perfil.papel === "gerente" };
   const daVitrine = (c) => setFicha({ carro: [c.carro, anoPart(c)].filter(Boolean).join(" "), placa: c.placa || "",
     valor_veiculo: c.preco != null ? centavosBR(c.preco) : "", estoque_id: c.estoque_id || null, vitrine_id: c.vitrine_id || null });
-  const titulo = { vitrine: "Vitrine", fora: "Carros fora do estoque", fichas: "Fichas de financiamento" }[aba] || "Vitrine";
+  const novoCliente = useRef(null);
+  const recarregarClientes = useRef(null);
+  const titulo = { vitrine: "Vitrine", clientes: "Clientes", fora: "Carros fora do estoque", fichas: "Fichas de financiamento" }[aba] || "Vitrine";
   const sub = {
     vitrine: "os carros à venda para pessoa física — preço sempre acima do de lojista",
     fora: "o gerente põe e aprova, com preço: consignados primeiro",
     fichas: "o financiamento vai ao correspondente pelo WhatsApp do adm",
+    clientes: "o perfil de cada cliente particular, do primeiro contato à compra",
   }[aba];
   return (
     <div>
-      <Cabecalho titulo={titulo} sub={sub} acao={aba === "fichas" ? <BotaoPrimario onClick={() => setFicha({})}>+ Nova ficha</BotaoPrimario> : null} />
+      <Cabecalho titulo={titulo} sub={sub} acao={aba === "fichas" ? <BotaoPrimario onClick={() => setFicha({})}>+ Nova ficha</BotaoPrimario>
+        : aba === "clientes" ? <BotaoPrimario onClick={() => novoCliente.current && novoCliente.current()}>+ Cliente</BotaoPrimario> : null} />
       {erro && <div className="mb-2 text-[13px]" style={{ color: C.laranja }}>{erro}</div>}
       {aba === "fichas" ? <FichasParticular eu={eu} abrir={setFicha} recarregarRef={recarregarFichas} />
+        : aba === "clientes" ? <CrmParticular vitrine={(dados && dados.carros) || []} aoFicha={setFicha} novoRef={novoCliente} recarregarRef={recarregarClientes} />
         : !dados ? <div className="text-[13px]" style={{ color: C.mute }}>Carregando…</div>
         : aba === "fora" && eu.gerente ? <ForaDoEstoque dados={dados} recarregar={ler} />
         : <VitrineParticular dados={dados} recarregar={ler} aoFicha={daVitrine} />}
-      {ficha && <FichaFinanciamento inicial={ficha} aoFechar={() => setFicha(null)} aoMudar={() => { if (recarregarFichas.current) recarregarFichas.current(); }} />}
+      {ficha && <FichaFinanciamento inicial={ficha} aoFechar={() => setFicha(null)}
+        aoMudar={() => { if (recarregarFichas.current) recarregarFichas.current(); if (recarregarClientes.current) recarregarClientes.current(); }} />}
     </div>
   );
 }

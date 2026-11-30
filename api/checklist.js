@@ -1275,7 +1275,8 @@ async function fichaFinanciamento(req, res, tok) {
       const cfg = umaLinha(await banco(`${URL_BASE}/rest/v1/config_loja?select=correspondente_nome,correspondente_whats&limit=1`, { headers: cabecalhos(tok) }).catch(() => [])) || {};
       return res.status(200).json({ ficha: f, docs, falta: faltaNaFicha(f), consentimento: CONSENTIMENTO_FICHA, correspondente: cfg });
     }
-    const lista = await banco(`${RF}?select=id,carro,placa,valor_veiculo,entrada,prazo_meses,estado,banco,vendedor_nome,enviada_em,criado_em,atualizado_em,dados->>nome&order=criado_em.desc&limit=200`,
+    const doCliente = RX_UUID.test(String(req.query.cliente_id || "")) ? `&cliente_id=eq.${req.query.cliente_id}` : "";
+    const lista = await banco(`${RF}?select=id,cliente_id,carro,placa,valor_veiculo,entrada,prazo_meses,estado,banco,vendedor_nome,enviada_em,criado_em,atualizado_em,dados->>nome${doCliente}&order=criado_em.desc&limit=200`,
       { headers: cabecalhos(tok) }) || [];
     const cfg = umaLinha(await banco(`${URL_BASE}/rest/v1/config_loja?select=correspondente_nome,correspondente_whats&limit=1`, { headers: cabecalhos(tok) }).catch(() => [])) || {};
     return res.status(200).json({ fichas: lista, correspondente: cfg, eu: { gerente: eu.gerente } });
@@ -1299,6 +1300,7 @@ async function fichaFinanciamento(req, res, tok) {
   const camposDaFicha = () => {
     const o = {};
     if (c.estoque_id !== undefined) o.estoque_id = RX_UUID.test(String(c.estoque_id || "")) ? c.estoque_id : null;
+    if (c.cliente_id !== undefined) o.cliente_id = RX_UUID.test(String(c.cliente_id || "")) ? c.cliente_id : null;
     if (c.vitrine_id !== undefined) o.vitrine_id = RX_UUID.test(String(c.vitrine_id || "")) ? c.vitrine_id : null;
     if (c.carro !== undefined) o.carro = String(c.carro || "").trim().slice(0, 200) || null;
     if (c.placa !== undefined) o.placa = String(c.placa || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 8) || null;
@@ -1381,6 +1383,11 @@ async function fichaFinanciamento(req, res, tok) {
       envio_erro: falhou.length ? `${falhou.length} documento(s) não foram` : null,
       historico: historico(f, { estado: "enviada", para: fone, docs: docs.length, falharam: falhou.length }),
     });
+    // O cliente do CRM (0187) que ainda não chegou à ficha passa para a etapa Ficha.
+    if (f.cliente_id) {
+      await banco(`${URL_BASE}/rest/v1/cliente_particular?id=eq.${f.cliente_id}&etapa=in.(novo,em_contato,visita,negociando)`, {
+        method: "PATCH", headers: json(tok), body: JSON.stringify({ etapa: "ficha", atualizado_em: new Date().toISOString() }) }).catch(() => null);
+    }
     return res.status(200).json({ ok: true, ficha: g, docs, canal: r.canal });
   }
 
