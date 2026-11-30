@@ -73,7 +73,15 @@ function resposta() {
 
 export default {
   async fetch(request, env, ctx) {
-    const u = new URL(request.url);
+    let u = new URL(request.url);
+    /* O LINK DE CADA CARRO ANUNCIADO (0191): /c/<código> é a página e /c/<código>/<n>.jpg a foto, os dois montados
+       pelo api/foto.js. O endereço curto é o que vai no anúncio; a rota interna fica escondida. */
+    const anuncio = /^\/c\/([0-9a-f]{8})(?:\/(\d{1,2})\.jpg)?\/?$/i.exec(u.pathname);
+    if (anuncio && (request.method === "GET" || request.method === "HEAD")) {
+      const f = u.searchParams.get("f") || "";
+      u = new URL(`/api/foto?recurso=${anuncio[2] ? "anuncio-foto" : "anuncio-pagina"}&c=${anuncio[1].toLowerCase()}` +
+        (anuncio[2] ? `&n=${anuncio[2]}` : "") + (f ? `&f=${encodeURIComponent(f)}` : ""), u.origin);
+    }
     const m = /^\/api\/([a-z]+)\/?$/.exec(u.pathname);
     // O que nao e /api/ e arquivo: index.html, assinar.html, verificar.html.
     /* HTML NUNCA FICA EM CACHE NA BORDA.

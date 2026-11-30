@@ -1925,16 +1925,47 @@ module.exports = async function handler(req, res) {
         if (!r || !r.ok) return res.status(400).json({ erro: (r && r.erro) || "Não consegui registrar. Tente de novo." });
         return res.status(200).json({ ok: true });
       }
-      const id = RX_UUID.test(String(req.query.id || "")) ? req.query.id : null;
-      const d = await rpcAnonFoto("particular_vitrine_publica", { p_franquia: String(req.query.f || "") || null, p_id: id });
+      // As fotos saem por /c/<código>/<n>.jpg (0191): a lista só diz o código e quantas fotos há.
+      const d = await rpcAnonFoto("particular_vitrine_publica", { p_franquia: String(req.query.f || "") || null, p_id: null });
       if (!d || !d.ok) return res.status(404).json({ erro: "Loja não encontrada." });
-      const caminhos = [];
-      (d.carros || []).forEach((x) => (x.fotos || []).forEach((f) => caminhos.push(f)));
-      const links = await assinar(caminhos.slice(0, 400));
-      const carros = (d.carros || []).map((x) => ({ ...x, fotos: (x.fotos || []).map((f) => links[f]).filter(Boolean) }));
       res.setHeader("Cache-Control", "public, max-age=120");
-      return res.status(200).json({ loja: d.loja, cidade: d.cidade, whats: d.whats, carros });
+      return res.status(200).json({ loja: d.loja, cidade: d.cidade, whats: d.whats, carros: d.carros || [] });
     } catch (e) { return res.status(502).json({ erro: "Não consegui carregar os carros." }); }
+  }
+
+  /* A PÁGINA DE UM CARRO (0191): /c/<código> chega aqui pelo Worker. Montada no servidor por causa da prévia do link
+   * (og:image, og:title) que o WhatsApp e o Facebook leem sem rodar JavaScript. */
+  const SITE_ANUNCIO = (process.env.ANUNCIO_DOMINIO || "https://erp.shinkai.com.br").replace(/\/+$/, "");
+  if (String(req.query.recurso || "") === "anuncio-pagina") {
+    const P = require("../regras/anuncio.js");
+    const codigo = String(req.query.c || "").toLowerCase();
+    const f = String(req.query.f || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    try {
+      const d = /^[0-9a-f]{8}$/.test(codigo) ? await rpcAnonFoto("particular_anuncio", { p_franquia: f || null, p_codigo: codigo }) : null;
+      if (!d || !d.ok || !d.carro) { res.setHeader("Cache-Control", "no-store"); return res.status(404).send(P.paginaNaoAchada({ f })); }
+      res.setHeader("Cache-Control", "public, max-age=120");
+      return res.status(200).send(P.paginaAnuncio(d, { codigo, f, site: SITE_ANUNCIO }));
+    } catch (e) { res.setHeader("Cache-Control", "no-store"); return res.status(502).send(P.paginaNaoAchada({ f })); }
+  }
+
+  /* A FOTO DE UM CARRO ANUNCIADO (0191): /c/<código>/<n>.jpg. O caminho do bucket (com a placa) só sai da função do
+   * banco com o IA_SEGREDO, e a chave do Storage só entra depois disso, para baixar aquela foto (decisão 9). */
+  if (String(req.query.recurso || "") === "anuncio-foto") {
+    const codigo = String(req.query.c || "").toLowerCase();
+    const n = Math.max(1, Math.min(60, Math.trunc(Number(req.query.n) || 1)));
+    const f = String(req.query.f || "").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
+    try {
+      if (!/^[0-9a-f]{8}$/.test(codigo) || !process.env.IA_SEGREDO) return res.status(404).send("");
+      const caminho = await rpcAnonFoto("particular_anuncio_foto", { p_segredo: process.env.IA_SEGREDO, p_franquia: f || null, p_codigo: codigo, p_n: n });
+      if (!caminho || typeof caminho !== "string") return res.status(404).send("");
+      const b = await fetch(`${STORAGE()}/object/${BUCKET}/${paraURL(caminho)}`, { headers: hArquivo(), signal: AbortSignal.timeout(20000) });
+      if (!b.ok) return res.status(404).send("");
+      const buf = Buffer.from(await b.arrayBuffer());
+      res.setHeader("Content-Type", "image/jpeg");
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.status(200).send(buf);
+    } catch (e) { return res.status(502).send(""); }
   }
 
   // O currículo do "Trabalhe conosco" chega sem login (0174), pelo token da candidatura.

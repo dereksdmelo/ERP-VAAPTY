@@ -20,7 +20,7 @@
   Links:
     /carros.html                       todos os carros com preço
     /carros.html?f=<loja>              a franquia (sem ele, Joinville — decisão 79)
-    /carros.html?carro=<id>            já com um carro aberto (o anúncio de um carro só)
+    /c/<código>                        a página de um carro só (0191), com a prévia do link
     ?utm_source=&utm_medium=&utm_campaign=&utm_content=   a campanha: vai junto do "quero que me chamem" para o CRM
 -->
 <style>
@@ -63,7 +63,7 @@
   .preco { font-size: 22px; font-weight: 800; letter-spacing: -.01em; margin-top: 4px }
   .preco small { display: block; font-size: 12px; font-weight: 400; color: var(--mute); letter-spacing: 0 }
   .acoes { display: flex; gap: 8px; margin-top: auto; padding-top: 10px; flex-wrap: wrap }
-  .btn { font: inherit; font-size: 14px; font-weight: 600; border-radius: 10px; padding: 9px 13px; border: 1px solid var(--linha); background: #fff; color: var(--tinta); cursor: pointer }
+  .btn { text-decoration: none; display: inline-block; font: inherit; font-size: 14px; font-weight: 600; border-radius: 10px; padding: 9px 13px; border: 1px solid var(--linha); background: #fff; color: var(--tinta); cursor: pointer }
   .btn.cheio { background: var(--roxo); border-color: var(--roxo); color: #fff }
   .acoes .zap { flex: 1; justify-content: center; border-radius: 10px }
   .vazio { text-align: center; color: var(--mute); padding: 40px 10px }
@@ -135,39 +135,6 @@
 
 <div class="caixa"><footer id="rodape">Preços e disponibilidade podem mudar sem aviso. Fotos do próprio carro.</footer></div>
 
-<div id="fundo" class="fundo" role="dialog" aria-modal="true" aria-labelledby="detNome">
-  <div class="janela">
-    <div class="galeria">
-      <img id="galImg" alt="" />
-      <button class="seta e" id="ant" aria-label="Foto anterior">‹</button>
-      <button class="seta d" id="prox" aria-label="Próxima foto">›</button>
-      <button class="fechar" id="fechar">Fechar ✕</button>
-      <span class="contador" id="contador"></span>
-    </div>
-    <div class="miniaturas" id="minis"></div>
-    <div class="det">
-      <div>
-        <h2 id="detNome"></h2>
-        <div class="preco" id="detPreco"></div>
-      </div>
-      <div class="tabela" id="detTabela"></div>
-      <div class="opc" id="detOpc"></div>
-      <a id="detZap" class="zap" href="#" target="_blank" rel="noopener" style="justify-content:center;border-radius:12px;padding:12px" hidden>
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>
-        Tenho interesse — chamar no WhatsApp</a>
-      <form class="chamar" id="form" novalidate>
-        <h3>Prefere que a gente te chame?</h3>
-        <input id="fNome" type="text" autocomplete="name" placeholder="Seu nome" />
-        <input id="fFone" type="tel" autocomplete="tel" inputmode="tel" placeholder="WhatsApp com DDD" />
-        <div class="escondido" aria-hidden="true"><input id="fSite" type="text" tabindex="-1" autocomplete="off" /></div>
-        <label class="ok"><input id="fOk" type="checkbox" /> Autorizo a loja a falar comigo pelo WhatsApp ou telefone sobre este carro.</label>
-        <button class="btn cheio" id="fBtn" type="submit">Quero que me chamem</button>
-        <div id="fAviso" class="aviso" aria-live="polite"></div>
-      </form>
-    </div>
-  </div>
-</div>
-
 <script>
 (function () {
   var q = new URLSearchParams(location.search);
@@ -195,7 +162,7 @@
     if (d.length <= 11) d = "55" + d;
     return "https://wa.me/" + d + "?text=" + encodeURIComponent(texto);
   };
-  var msgCarro = function (c) { return "Olá! Vi o anúncio do " + bonito(c.carro) + " " + ano(c) + " por " + brl(c.preco) + " e quero saber mais."; };
+  var msgCarro = function (c) { return "Olá! Vi o anúncio do " + bonito(c.carro) + " " + ano(c) + " por " + brl(c.preco) + " e quero saber mais: " + location.origin + "/c/" + c.codigo; };
 
   function desenhar() {
     var t = $("busca").value.trim().toLowerCase(), f = Number($("faixa").value || 0), cb = $("cambio").value, o = $("ordem").value;
@@ -218,96 +185,29 @@
       return;
     }
     $("grade").innerHTML = lista.map(function (c) {
-      var foto = (c.fotos || [])[0];
+      var foto = c.n_fotos ? fotoCarro(c) : "";
       var abaixo = c.fipe && c.preco && Number(c.preco) < Number(c.fipe);
       var z = zapLink(msgCarro(c));
       return '<article class="carro">' +
-        '<button class="foto" data-abre="' + c.id + '" aria-label="Ver fotos do ' + esc(bonito(c.carro)) + '">' +
+        '<a class="foto" href="' + esc(rotaCarro(c)) + '" aria-label="Ver o ' + esc(bonito(c.carro)) + '">' +
           (foto ? '<img loading="lazy" src="' + esc(foto) + '" alt="' + esc(bonito(c.carro)) + '" />' : "") +
-          (abaixo ? '<span class="fipe">Abaixo da FIPE</span>' : "") + "</button>" +
+          (abaixo ? '<span class="fipe">Abaixo da FIPE</span>' : "") + (c.n_fotos > 1 ? '<span class="n">' + c.n_fotos + " fotos</span>" : "") + "</a>" +
         '<div class="corpo"><h2>' + esc(bonito(c.carro)) + "</h2>" +
           '<div class="ficha">' + esc([ano(c), km(c), cambio(c), c.combustivel].filter(Boolean).join(" · ")) + "</div>" +
           '<div class="preco">' + brl(c.preco) + (c.fipe ? "<small>FIPE " + brl(c.fipe) + "</small>" : "") + "</div>" +
-          '<div class="acoes"><button class="btn" data-abre="' + c.id + '">Ver detalhes</button>' +
+          '<div class="acoes"><a class="btn" href="' + esc(rotaCarro(c)) + '">Ver o carro</a>' +
             (z ? '<a class="zap" href="' + esc(z) + '" target="_blank" rel="noopener">WhatsApp</a>' : "") + "</div></div></article>";
     }).join("");
   }
 
-  function abrir(id) {
-    var c = dados.carros.filter(function (x) { return x.id === id; })[0];
-    if (!c) return;
-    atual = c; idx = 0;
-    $("detNome").textContent = bonito(c.carro) + " " + ano(c);
-    $("detPreco").innerHTML = brl(c.preco) + (c.fipe ? "<small>FIPE " + brl(c.fipe) + "</small>" : "");
-    var linhas = [["Ano", ano(c)], ["KM", km(c)], ["Câmbio", cambio(c)], ["Combustível", c.combustivel], ["Cor", c.cor]].filter(function (x) { return x[1]; });
-    $("detTabela").innerHTML = linhas.map(function (x) { return "<div><b>" + x[0] + "</b>" + esc(x[1]) + "</div>"; }).join("");
-    var opc = (c.opcionais || []).filter(function (o) { return o && o !== "Básico"; });
-    $("detOpc").innerHTML = opc.map(function (o) { return "<span>" + esc(o) + "</span>"; }).join("");
-    var z = zapLink(msgCarro(c));
-    $("detZap").hidden = !z; if (z) $("detZap").href = z;
-    $("fAviso").textContent = ""; $("fAviso").className = "aviso";
-    fotos(c.fotos || []);
-    $("fundo").classList.add("aberto");
-    document.body.style.overflow = "hidden";
-    try { history.replaceState(null, "", "?" + new URLSearchParams(Object.assign({}, LOJA ? { f: LOJA } : {}, { carro: id })).toString()); } catch (e) {}
-    // Todas as fotos do carro, que a lista não traz (só a capa).
-    fetch("/api/foto?recurso=vitrine-publica&id=" + encodeURIComponent(id) + (LOJA ? "&f=" + encodeURIComponent(LOJA) : ""))
-      .then(function (r) { return r.json(); })
-      .then(function (d) { var x = (d.carros || [])[0]; if (x && atual && atual.id === id && (x.fotos || []).length) { atual.fotos = x.fotos; fotos(x.fotos); } })
-      .catch(function () {});
-  }
-  function fotos(fs) {
-    $("minis").innerHTML = fs.map(function (u, i) { return '<button data-foto="' + i + '" class="' + (i === idx ? "sel" : "") + '"><img loading="lazy" src="' + esc(u) + '" alt="" /></button>'; }).join("");
-    mostrar();
-  }
-  function mostrar() {
-    var fs = (atual && atual.fotos) || [];
-    $("galImg").src = fs[idx] || ""; $("galImg").alt = atual ? bonito(atual.carro) + " — foto " + (idx + 1) : "";
-    $("contador").textContent = fs.length ? (idx + 1) + " de " + fs.length : "sem foto";
-    $("ant").hidden = $("prox").hidden = fs.length < 2;
-    Array.prototype.forEach.call($("minis").children, function (b, i) { b.className = i === idx ? "sel" : ""; });
-  }
-  function fechar() {
-    $("fundo").classList.remove("aberto"); document.body.style.overflow = ""; atual = null;
-    try { history.replaceState(null, "", LOJA ? "?f=" + encodeURIComponent(LOJA) : location.pathname); } catch (e) {}
-  }
-  var passo = function (d) { var n = ((atual && atual.fotos) || []).length; if (!n) return; idx = (idx + d + n) % n; mostrar(); };
-
-  document.addEventListener("click", function (e) {
-    var a = e.target.closest("[data-abre]"); if (a) { abrir(a.getAttribute("data-abre")); return; }
-    var f = e.target.closest("[data-foto]"); if (f) { idx = Number(f.getAttribute("data-foto")); mostrar(); }
-  });
-  $("fechar").onclick = fechar;
-  $("fundo").addEventListener("click", function (e) { if (e.target === $("fundo")) fechar(); });
-  $("ant").onclick = function () { passo(-1); }; $("prox").onclick = function () { passo(1); };
-  document.addEventListener("keydown", function (e) {
-    if (!atual) return;
-    if (e.key === "Escape") fechar(); if (e.key === "ArrowRight") passo(1); if (e.key === "ArrowLeft") passo(-1);
-  });
-  var x0 = null;
-  $("galImg").addEventListener("touchstart", function (e) { x0 = e.touches[0].clientX; }, { passive: true });
-  $("galImg").addEventListener("touchend", function (e) { if (x0 == null) return; var d = e.changedTouches[0].clientX - x0; if (Math.abs(d) > 40) passo(d < 0 ? 1 : -1); x0 = null; });
+  /* Cada carro tem a página dele (0191): /c/<código>. A campanha (utm) vai junto no link. */
+  var rotaCarro = function (c) {
+    var p = new URLSearchParams(); if (LOJA) p.set("f", LOJA);
+    Object.keys(UTM).forEach(function (k) { if (k.indexOf("utm_") === 0) p.set(k, UTM[k]); });
+    var t = p.toString(); return "/c/" + c.codigo + (t ? "?" + t : "");
+  };
+  var fotoCarro = function (c) { return "/c/" + c.codigo + "/1.jpg" + (LOJA ? "?f=" + encodeURIComponent(LOJA) : ""); };
   ["busca", "faixa", "cambio", "ordem"].forEach(function (id) { $(id).addEventListener("input", desenhar); });
-
-  $("form").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var aviso = $("fAviso");
-    var nome = $("fNome").value.trim(), fone = $("fFone").value.replace(/\D/g, "");
-    if (nome.length < 2) { aviso.className = "aviso ruim"; aviso.textContent = "Diga o seu nome."; return; }
-    if (fone.length < 10) { aviso.className = "aviso ruim"; aviso.textContent = "Digite o WhatsApp com DDD."; return; }
-    if (!$("fOk").checked) { aviso.className = "aviso ruim"; aviso.textContent = "Marque a autorização para a gente poder te chamar."; return; }
-    $("fBtn").disabled = true; aviso.className = "aviso"; aviso.textContent = "Enviando…";
-    fetch("/api/foto?recurso=vitrine-publica", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ f: LOJA, nome: nome, telefone: fone, carro_id: atual ? atual.id : null, utm: UTM, site: $("fSite").value }) })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (x) {
-        if (!x.ok) throw new Error(x.d.erro || "Não consegui enviar.");
-        aviso.className = "aviso bom"; aviso.textContent = "Pronto! Vamos te chamar em breve no WhatsApp.";
-        $("fNome").value = ""; $("fFone").value = "";
-      })
-      .catch(function (err) { aviso.className = "aviso ruim"; aviso.textContent = err.message || "Não consegui enviar. Tente de novo."; })
-      .then(function () { $("fBtn").disabled = false; });
-  });
 
   fetch("/api/foto?recurso=vitrine-publica" + (LOJA ? "&f=" + encodeURIComponent(LOJA) : ""))
     .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
@@ -319,7 +219,7 @@
       if (z) { $("zapTopo").href = z; $("zapTopo").hidden = false; }
       $("rodape").textContent = (d.loja ? d.loja + " · " : "") + "Preços e disponibilidade podem mudar sem aviso. Fotos do próprio carro.";
       desenhar();
-      var c = q.get("carro"); if (c) abrir(c);
+      var cid = q.get("carro"); if (cid) { var achado = dados.carros.filter(function (x) { return x.id === cid || x.codigo === cid; })[0]; if (achado) location.replace(rotaCarro(achado)); }
     })
     .catch(function () { $("conta").textContent = "Não consegui carregar os carros agora. Tente de novo em instantes."; });
 })();

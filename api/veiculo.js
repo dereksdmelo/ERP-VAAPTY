@@ -1052,6 +1052,22 @@ async function particular(req, res, tok) {
   const gerente = eu.papel === "gerente";
   const acao = String(req.query.acao || "");
 
+  // O WhatsApp do vendedor de carros particulares (0191): o gerente define; é o dos anúncios.
+  if (acao === "whats") {
+    if (req.method === "GET") {
+      const r = ((await supa(`${base("config_loja")}?select=whats_particular&limit=1`, { headers: cabecalhos(tok) })) || [])[0] || {};
+      return res.status(200).json({ whats: r.whats_particular || "" });
+    }
+    if (!gerente) return res.status(403).json({ erro: "Só o gerente muda o WhatsApp dos anúncios." });
+    const c0 = (await corpoDe(req)) || {};
+    const fone = String(c0.whats || "").replace(/\D/g, "");
+    if (fone && (fone.length < 10 || fone.length > 13)) return res.status(400).json({ erro: "WhatsApp com DDD, por exemplo (47) 99707-6867." });
+    const r = await supa(`${base("config_loja")}?id=gt.0`, { method: "PATCH", headers: cabecalhos(tok, { Prefer: "return=representation" }),
+      body: JSON.stringify({ whats_particular: fone || null }) });
+    if (!(Array.isArray(r) && r.length)) return res.status(403).json({ erro: "A regra do banco recusou." });
+    return res.status(200).json({ ok: true, whats: fone });
+  }
+
   if (req.method === "GET" && !acao) {
     const lista = await rpc(tok, "particular_vitrine", {});
     return res.status(200).json({ carros: Array.isArray(lista) ? lista : [], eu: { papel: eu.papel, gerente, nome: eu.nome } });

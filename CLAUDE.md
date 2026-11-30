@@ -7311,3 +7311,16 @@ mensagem — quem escreve vira cliente do CRM pelo gatilho da 0189. O "quero que
 cadastra ou atualiza o cliente pelo telefone, com o carro e a campanha (`perfil.anuncios`), quente, na etapa Novo; um
 campo escondido barra robô e há teto de 200 cadastros por hora. Na Vitrine do ERP, "Link do anúncio" monta o link com
 origem e campanha, e cada carro com preço tem o link dele.
+
+**O link de cada carro, o domínio e o WhatsApp do vendedor (0191).** O Derek: *"o link dos anúncios tem que ficar no
+domínio certo… no shinkai.com.br"* e *"um link individual de cada carro pra poder anunciar"*. Cada carro anunciado tem
+o código curto (8 primeiros do id) e a página `/c/<código>`, montada no servidor (`regras/anuncio.js`, chamada pelo
+`api/foto.js?recurso=anuncio-pagina`; o Worker reescreve o caminho) por causa da prévia do link — `og:image`,
+`og:title` com o preço —, que o WhatsApp e o Facebook leem sem rodar JavaScript. **As fotos públicas saem por
+`/c/<código>/<n>.jpg`** (`?recurso=anuncio-foto`): o caminho do bucket leva a placa, então ele só sai de
+`particular_anuncio_foto` com o IA_SEGREDO, e o servidor baixa e serve a foto; a lista e a página nunca recebem o
+caminho. Os links que o ERP monta são do domínio do Shinkai (`ANUNCIO_BASE`: o da página quando já é shinkai.com.br,
+senão `https://erp.shinkai.com.br`; o servidor usa `ANUNCIO_DOMINIO`, com o mesmo padrão) — **trocar para um domínio
+mais curto (carros.shinkai.com.br) é uma rota a mais no repasse do Mateus e esta constante**. O WhatsApp do anúncio é
+`config_loja.whats_particular` (o gerente muda em Vitrine → Link do anúncio; nasceu com 47 99707-6867); sem ele, vale
+o número de uso particular da ponte. A mensagem do WhatsApp leva o link do carro, para o vendedor saber de qual se fala.
