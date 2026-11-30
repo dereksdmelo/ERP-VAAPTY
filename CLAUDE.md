@@ -7299,3 +7299,15 @@ sem vendedor (gatilho `wa_conversa_vira_cliente`, que nunca derruba a mensagem);
 `ClienteDaConversa` mostra a etapa, o momento e a ficha, e abre o perfil e a ficha ali. **No editor do Supabase o
 script inteiro é uma transação**: um `begin … rollback` de teste colado junto da migração desfaz a migração — rode os
 testes separados.
+
+**O link de anúncio (0190, no mesmo dia: *"um link específico para anúncio dos carros particulares, anunciado com
+tráfego pago"*).** `carros.html` é pública, como `trabalhe.html` (`?f=` a loja, `?carro=` um carro aberto, `utm_*` a
+campanha). A lista vem de `particular_vitrine_publica` pelo `api/foto.js?recurso=vitrine-publica` (antes da sessão):
+só carro com preço particular, só o que vai num anúncio — sem placa, pedida, custo nem dono; a função devolve os
+caminhos das fotos e o servidor os assina (a capa na lista, todas ao abrir o carro). **O endereço da foto leva a placa**
+(a pasta do bucket é a placa, decisão 6), e a foto costuma mostrá-la também: quem precisar esconder a placa do anúncio
+tem de servir a foto por outro caminho. O botão de WhatsApp vai para o número de uso particular (0189), com o carro na
+mensagem — quem escreve vira cliente do CRM pelo gatilho da 0189. O "quero que me chamem" (`particular_lead_publico`)
+cadastra ou atualiza o cliente pelo telefone, com o carro e a campanha (`perfil.anuncios`), quente, na etapa Novo; um
+campo escondido barra robô e há teto de 200 cadastros por hora. Na Vitrine do ERP, "Link do anúncio" monta o link com
+origem e campanha, e cada carro com preço tem o link dele.
