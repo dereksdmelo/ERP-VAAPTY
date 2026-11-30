@@ -7267,3 +7267,23 @@ de lojista; carro do pátio sem preço aparece como **"preço a definir"**.
   dele.
 - **Ainda não existe**: a venda a particular fechada no ERP (comprador pessoa física, contrato próprio,
   rentabilidade), o acerto do consignado vendido (o dinheiro é do dono) e a comissão do vendedor no combinado.
+
+**O CRM dos clientes particulares (0187, no mesmo dia, o Derek: *"um controle pra saber informações de cada cliente.
+se já passou ficha ou não. quais interesses deles, qual o momento do cliente. pesquisa do cliente… um perfil bem
+completo"*).** Venda a particular → Clientes (`CrmParticular`, `PerfilClienteParticular`, `?recurso=cliente-part` no
+`api/veiculo.js`). Tabela própria, `cliente_particular` — não o `comprador`, que é a ponta da venda (lojista); o Derek
+decidiu **dois cadastros separados**, lojistas e particulares. Coluna para o que se filtra (etapa, momento,
+temperatura, faixa de preço, dono, próximo contato); o resto do perfil em `perfil` jsonb (interesse, pagamento, troca,
+pesquisa), com as perguntas em `PERFIL_CLI` — **pergunta nova se acrescenta ali, sem migração**. Histórico em lista de
+eventos; "já passou ficha?" sai de `ficha_financiamento.cliente_id`, e enviar a ficha passa o cliente para a etapa
+Ficha. O perfil sugere os carros da vitrine que batem com o que ele procura (`casaComCliente`: faixa de preço, ano, KM,
+câmbio e as palavras dos modelos). O vendedor vê os dele e os sem dono; o gerente, todos. O mesmo telefone (DDD + 8
+últimos) não cadastra duas vezes — só entre os que a pessoa enxerga.
+
+**As respostas do Derek à especificação do Mateus (0188):** o carro de fora do estoque precisa de **preço de lojista**
+também (`vitrine_particular.preco_lojista`; aprovar pede os dois); o preço mudado no Shinkai volta por **webhook agora**
+e a ficha passada lá também (`POST /api/veiculo?recurso=shinkai-webhook&acao=preco|ficha`, antes da sessão, com
+`x-shinkai-segredo` = `SHINKAI_WEBHOOK_SEGREDO` e depois o IA_SEGREDO nas funções `shinkai_preco_particular` e
+`shinkai_ficha`). A conta do preço é uma só, `particular_preco_grava`, chamada pela versão logada e pela do webhook. A
+ficha do Shinkai acha o vendedor pelo e-mail do login e o cliente pelo telefone (ou o cadastra). O canal com o
+particular vai ser WhatsApp, e haverá um link de anúncio com tráfego pago — os dois ainda por fazer.
