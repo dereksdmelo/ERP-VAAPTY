@@ -1070,8 +1070,8 @@ async function dutMudar(id, mud) {
   return { ...d.pedido, _aviso: d.aviso || null };
 }
 
-async function waConversas({ canal, busca, operacao, comercial, negociacao } = {}) {
-  const q = comoQuery({ canal: canal || undefined, busca: busca || undefined, operacao: operacao ? "1" : undefined, comercial: comercial ? "1" : undefined, negociacao: negociacao ? "1" : undefined });
+async function waConversas({ canal, busca, operacao, comercial, negociacao, particular } = {}) {
+  const q = comoQuery({ canal: canal || undefined, busca: busca || undefined, operacao: operacao ? "1" : undefined, comercial: comercial ? "1" : undefined, negociacao: negociacao ? "1" : undefined, particular: particular ? "1" : undefined });
   const r = await fetchAut(`/api/atendimento?recurso=conversas${q ? `&${q}` : ""}`);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.erro || "Não consegui carregar as conversas.");
@@ -1099,7 +1099,7 @@ async function waNovaConversa(dados) {
  * não é enfeite: mensagem para quem nunca falou com o número é o que o
  * WhatsApp mais pune num número ligado por QR — a Prospecção caiu assim
  * em 29/10/2026. */
-function NovaConversa({ operacao, negociacao, canalAtual, aoFechar, aoEnviada, inicial }) {
+function NovaConversa({ operacao, negociacao, particular, canalAtual, aoFechar, aoEnviada, inicial }) {
   const [numeros, setNumeros] = useState(null);
   const [canal, setCanal] = useState("");
   // Vindo da Recuperação (08/11/2026): telefone, nome e mensagem prontos.
@@ -1112,7 +1112,7 @@ function NovaConversa({ operacao, negociacao, canalAtual, aoFechar, aoEnviada, i
     waNumeros().then((ns) => {
       // O uso do número (0122): pré-venda, operação (adm) ou negociação.
       const usoDe = (n) => n.uso || (n.comercial === false ? "operacao" : "comercial");
-      const meus = ns.filter((n) => usoDe(n) === (negociacao ? "negociacao" : operacao ? "operacao" : "comercial"));
+      const meus = ns.filter((n) => usoDe(n) === (particular ? "particular" : negociacao ? "negociacao" : operacao ? "operacao" : "comercial"));
       setNumeros(meus);
       const pref = meus.filter((n) => n.slug === canalAtual)[0] || meus.filter((n) => /adm/i.test(n.nome + n.slug))[0] || meus[0];
       if (pref) setCanal(pref.slug);
@@ -12076,7 +12076,7 @@ function Conversa({ conversa, aoVoltar, aoVirarLead, equipe, aoMarcar, aoAbrir, 
             {ehGrupo ? "grupo" : foneBonito(conversa.telefone)}
             {conversa.canal && ` · ${conversa.canal.nome}`}
             {!operacao && <> · <span style={{ color: estagioDe(conversa).cor, fontWeight: 600 }}>{estagioDe(conversa).rot}</span></>}
-            {operacao && " · número de operação, fora do funil"}
+            {operacao && (conversa.canal && conversa.canal.uso === "particular" ? " · venda a particular" : " · número de operação, fora do funil")}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -12126,6 +12126,10 @@ function Conversa({ conversa, aoVoltar, aoVirarLead, equipe, aoMarcar, aoAbrir, 
       {/* O ATENDIMENTO DESTE CLIENTE, no número dos negociadores (0122). */}
       {!ehGrupo && conversa.canal && conversa.canal.uso === "negociacao" && (
         <AtendimentoDaConversa telefone={conversa.telefone} nome={conversa.nome} aoAbrir={aoAbrir} />
+      )}
+      {/* O CLIENTE DO CRM, no número da venda a particular (0189). */}
+      {!ehGrupo && conversa.canal && conversa.canal.uso === "particular" && (
+        <ClienteDaConversa telefone={conversa.telefone} nome={conversa.nome} />
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-[6%] py-3" style={WA_FUNDO}>
@@ -12221,7 +12225,7 @@ function Conversa({ conversa, aoVoltar, aoVirarLead, equipe, aoMarcar, aoAbrir, 
  * comercial (0058) — o do administrativo, que fala com lojista, cartório
  * e despachante. É o mesmo filtro no servidor, não um seletor escondido:
  * a pessoa do adm não é gerente e não lê a lista de números. */
-function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, aoAbrir }) {
+function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, particular, aoAbrir }) {
   const [lista, setLista] = useState(null);
   const [erro, setErro] = useState("");
   const [canais, setCanais] = useState([]);
@@ -12238,7 +12242,7 @@ function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, aoAbrir }) 
   const [achadas, setAchadas] = useState(null);
   const [soArquivos, setSoArquivos] = useState(false);
   const [foco, setFoco] = useState(null);
-  const escopo = { operacao, negociacao, comercial: !operacao && !negociacao };
+  const escopo = { operacao, negociacao, particular, comercial: !operacao && !negociacao && !particular };
   useEffect(() => {
     const q = busca.trim();
     const dig = q.replace(/\D/g, "");
@@ -12302,7 +12306,7 @@ function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, aoAbrir }) 
       primeira = false;
       // Na pré-venda, só os números comerciais: o do adm mora na aba dele
       // no Administrativo (o Derek, 28/10/2026).
-      try { const d = await waConversas({ canal, busca, operacao, negociacao, comercial: !operacao && !negociacao }); if (vivo) { setLista(d); setErro(""); } }
+      try { const d = await waConversas({ canal, busca, operacao, negociacao, particular, comercial: !operacao && !negociacao && !particular }); if (vivo) { setLista(d); setErro(""); } }
       catch (e) { if (vivo) setErro(e.message); }
       // Vinte segundos: é um mural, e cinco seria pagar por movimento
       // que ninguém está olhando (mesma conta da decisão 45).
@@ -12357,7 +12361,7 @@ function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, aoAbrir }) 
               ))}
               <button onClick={() => setNova(true)} className="rounded-full px-3 py-1 text-[13px] font-semibold"
                 style={{ background: "#008069", color: "#fff" }}>+ Nova conversa</button>
-              {!!canais.length && !operacao && !negociacao && (
+              {!!canais.length && !operacao && !negociacao && !particular && (
                 <select className="ml-auto max-w-[170px] rounded-full px-2.5 py-1 text-[12.5px] outline-none"
                   style={{ background: WA.barra, color: WA.texto, border: "none" }} value={canal} onChange={(e) => setCanal(e.target.value)}>
                   <option value="">Todos os números</option>
@@ -12478,7 +12482,7 @@ function TelaConversas({ alvo, aoConsumirAlvo, operacao, negociacao, aoAbrir }) 
         </div>
       </div>
       {nova && (
-        <NovaConversa operacao={operacao} negociacao={negociacao} canalAtual={canal} inicial={novaInicial} aoFechar={() => { setNova(false); setNovaInicial(null); }}
+        <NovaConversa operacao={operacao} negociacao={negociacao} particular={particular} canalAtual={canal} inicial={novaInicial} aoFechar={() => { setNova(false); setNovaInicial(null); }}
           aoEnviada={(d) => {
             // Abre a conversa nova pela busca, o mesmo caminho de quem vem do lead.
             const t = String(d.telefone || "").replace(/\D/g, "");
@@ -12648,6 +12652,7 @@ function CartaoCanal({ canal, aoMudar, aoApagar }) {
   return (
     <Bloco titulo={canal.nome || canal.slug}
       sub={(canal.uso === "negociacao" ? "número dos negociadores — fora do funil"
+            : canal.uso === "particular" ? "número da venda a particular — a caixa do vendedor"
             : canal.comercial === false ? "número de operação — fora do funil"
             : canal.atendente === "ia" ? "número que a IA atende" : "número que a equipe atende")
            + ` · apelido ${canal.slug}`}>
@@ -12728,10 +12733,11 @@ function CartaoCanal({ canal, aoMudar, aoApagar }) {
           </Campo>
           {/* O USO DO NÚMERO (0122): eram dois (comercial ou operação); o
               dos negociadores é o terceiro — não vira lead e não vai ao adm. */}
-          <Campo label="Para que serve este número" nota="Pré-venda: quem escreve vira lead. Negociação: os negociadores falam com os clientes, com anotação e recuperação no atendimento. Operação: administrativo, cartório, despachante.">
+          <Campo label="Para que serve este número" nota="Pré-venda: quem escreve vira lead. Negociação: os negociadores falam com os clientes, com anotação e recuperação no atendimento. Venda a particular: o vendedor fala com o comprador pessoa física, e quem escreve vira cliente do CRM. Operação: administrativo, cartório, despachante.">
             <select className={inputCls} style={inputSty} value={uso} onChange={(x) => { setUso(x.target.value); setComercial(x.target.value === "comercial"); }}>
               <option value="comercial">Pré-venda (vira lead)</option>
               <option value="negociacao">Negociação (os negociadores)</option>
+              <option value="particular">Venda a particular (o vendedor)</option>
               <option value="operacao">Operação (administrativo)</option>
             </select>
           </Campo>
@@ -32973,6 +32979,7 @@ function destinosPara(perfil) {
     { id: "part_clientes", rot: "Clientes", curto: "Clientes", area: "particular", icone: "leads", principal: true },
     gerente ? { id: "part_fora", rot: "Carros fora do estoque", curto: "Fora", area: "particular", icone: "estoque" } : null,
     { id: "part_fichas", rot: "Fichas de financiamento", curto: "Fichas", area: "particular", icone: "financeiro", principal: true },
+    { id: "part_whats", rot: "WhatsApp", curto: "WhatsApp", area: "particular", icone: "meudia", principal: true },
   ];
   if (perfil && perfil.papel === "vendedor") {
     return [{ id: "meudia", rot: "Meu dia", curto: "Meu dia", principal: true }, ...PARTICULAR].filter(Boolean);
@@ -34112,6 +34119,51 @@ function CrmParticular({ vitrine, aoFicha, novoRef, recarregarRef }) {
       {novo && <NovoClienteParticular aoFechar={() => setNovo(false)} aoCriar={(id) => { setNovo(false); ler(); setAberto(id); }} />}
       {aberto && <PerfilClienteParticular id={aberto} vitrine={vitrine} aoFechar={() => setAberto(null)} aoMudar={ler} aoFicha={aoFicha} />}
     </>
+  );
+}
+
+/* O CLIENTE DO CRM DENTRO DA CONVERSA (0189). No número da venda a particular, a faixa diz quem é o cliente no CRM —
+ * etapa, momento, se passou ficha — e abre o perfil ou a ficha sem sair da conversa. Quem escreveu pela primeira vez
+ * já nasceu no CRM (gatilho da 0189); o "Cadastrar" é para a conversa de antes. */
+function ClienteDaConversa({ telefone, nome }) {
+  const [cli, setCli] = useState(undefined);
+  const [aberto, setAberto] = useState(false);
+  const [ficha, setFicha] = useState(null);
+  const [vitrine, setVitrine] = useState([]);
+  const [erro, setErro] = useState("");
+  const ler = () => partApi(`/api/veiculo?recurso=cliente-part&telefone=${encodeURIComponent(telefone || "")}`)
+    .then((d) => setCli((d.clientes || [])[0] || null)).catch((e) => { setCli(null); setErro(e.message); });
+  useEffect(() => { setCli(undefined); ler(); }, [telefone]);
+  const abrir = () => { setAberto(true); partApi("/api/veiculo?recurso=particular").then((d) => setVitrine(d.carros || [])).catch(() => {}); };
+  const cadastrar = async () => {
+    setErro("");
+    try { await partApi("/api/veiculo?recurso=cliente-part", "POST", { nome: nome || telefone, telefone, origem: "WhatsApp" }); await ler(); }
+    catch (e) { setErro(e.message); }
+  };
+  if (cli === undefined) return null;
+  const et = cli && (ETAPAS_CLI.find((x) => x[0] === cli.etapa) || ETAPAS_CLI[0]);
+  const fi = cli && fichaDoCliente(cli);
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12.5px]" style={{ borderBottom: `1px solid ${C.line}`, background: "#FBF9FD" }}>
+      {cli ? (
+        <>
+          <b>No CRM:</b><span className="font-semibold" style={{ color: et[2] }}>{et[1]}</span>
+          {cli.momento && <span style={{ color: C.mute }}>{MOMENTO_CLI[cli.momento]}</span>}
+          {cli.temperatura && <span style={{ color: TEMP_CLI[cli.temperatura][1] }}>{TEMP_CLI[cli.temperatura][0]}</span>}
+          <span style={{ color: fi ? C.verde : C.mute }}>{fi ? `ficha ${FICHA_EST[fi.estado] || fi.estado}` : "sem ficha"}</span>
+          {!cli.vendedor_id && <span style={{ color: "#8A5A00" }}>sem vendedor</span>}
+          <button onClick={abrir} className="ml-auto rounded-md px-2.5 py-0.5 font-semibold" style={{ background: C.roxo, color: "#fff" }}>Abrir o perfil</button>
+        </>
+      ) : (
+        <>
+          <span style={{ color: C.mute }}>Este contato não está no CRM de particulares.</span>
+          <button onClick={cadastrar} className="ml-auto rounded-md px-2.5 py-0.5 font-semibold" style={{ background: C.roxo, color: "#fff" }}>Cadastrar no CRM</button>
+        </>
+      )}
+      {erro && <span style={{ color: C.laranja }}>{erro}</span>}
+      {aberto && cli && <PerfilClienteParticular id={cli.id} vitrine={vitrine} aoFechar={() => { setAberto(false); ler(); }} aoMudar={ler} aoFicha={setFicha} />}
+      {ficha && <FichaFinanciamento inicial={ficha} aoFechar={() => setFicha(null)} aoMudar={ler} />}
+    </div>
   );
 }
 
@@ -39347,7 +39399,7 @@ function App() {
   if (!permitida && tela !== inicioDoPerfil) { setTela(inicioDoPerfil); return null; }
 
   return (
-    <Shell perfil={perfil} tela={tela} setTela={setTela} cheia={tela === "conversas" || tela === "adm_whats" || tela === "whats_neg" ? true : tela === "rentabilidade" ? "larga" : false}>
+    <Shell perfil={perfil} tela={tela} setTela={setTela} cheia={tela === "conversas" || tela === "adm_whats" || tela === "whats_neg" || tela === "part_whats" ? true : tela === "rentabilidade" ? "larga" : false}>
       {/* Fica dentro da casca, sobre qualquer destino: a pergunta
           aparece onde a pessoa estiver, e não só no "Meu dia". */}
       {pedeLembrete && <RedeDeErro onde="lembrete"><LembreteDoDia perfil={perfil} /></RedeDeErro>}
@@ -39394,7 +39446,8 @@ function App() {
         aoMudarMes={setComp} aoIrPara={(aba) => setTela(DESTINO_FIN[aba])} />}
       {tela === "lojistas" && podeGestao && <TelaVendaLojistas perfil={perfil} />}
       {tela === "cad_lojistas" && podeGestao && <TelaLojistas />}
-      {/^part_/.test(tela) && <TelaParticular key={tela} perfil={perfil} aba={tela.slice(5)} />}
+      {/^part_/.test(tela) && tela !== "part_whats" && <TelaParticular key={tela} perfil={perfil} aba={tela.slice(5)} />}
+      {tela === "part_whats" && <TelaConversas key="part" particular />}
       </RedeDeErro>
       <RedeDeErro onde="suporte"><BotaoSuporte perfil={perfil} onde={tela} /></RedeDeErro>
     </Shell>

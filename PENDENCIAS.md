@@ -94,8 +94,7 @@ A especificação está em https://claude.ai/artifact/MBChYaE5sEXQpKUph8tYrY. O 
   da ficha responde 503.
 - **Mateus:** perfil Vendedor no Shinkai, ler `venda_particular`/`preco_particular`, chamar os webhooks, mostrar o CRM.
 - **ERP:** mandar ao Shinkai os carros de fora do estoque (depois que ele confirmar a API); reenviar o carro quando o
-  preço particular muda; o número de WhatsApp de uso "particular" com a caixa do vendedor e o cliente nascendo da
-  conversa; o link de anúncio (falta decidir quem faz); a venda a particular fechada (contrato PF, rentabilidade), o
+  preço particular muda; ligar um número de WhatsApp com o uso "Venda a particular" (a caixa e o CRM já existem, 0189); o link de anúncio (falta decidir quem faz); a venda a particular fechada (contrato PF, rentabilidade), o
   acerto do consignado vendido e a comissão do vendedor.
 
 ### API da tabela AutoAvaliar

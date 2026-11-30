@@ -1191,7 +1191,10 @@ async function clienteParticular(req, res, tok) {
       if (!c) return res.status(404).json({ erro: "Cliente não encontrado." });
       return res.status(200).json({ cliente: c, eu: { id: eu.id, gerente: eu.papel === "gerente" } });
     }
-    const lista = await supa(`${RC}?select=${CAMPOS_CLIENTE}&order=atualizado_em.desc&limit=1000`, { headers: cab }) || [];
+    // `?telefone=` (0189): o cliente da conversa do WhatsApp, pelos 8 últimos dígitos.
+    const fone = foneLimpo(req.query.telefone || "");
+    const porFone = fone.length >= 8 ? `&telefone=like.*${fone.slice(-8)}` : "";
+    const lista = await supa(`${RC}?select=${CAMPOS_CLIENTE}${porFone}&order=atualizado_em.desc&limit=1000`, { headers: cab }) || [];
     return res.status(200).json({ clientes: lista, eu: { id: eu.id, gerente: eu.papel === "gerente", nome: eu.nome } });
   }
 

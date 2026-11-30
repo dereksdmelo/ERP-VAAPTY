@@ -7287,3 +7287,15 @@ e a ficha passada lá também (`POST /api/veiculo?recurso=shinkai-webhook&acao=p
 `shinkai_ficha`). A conta do preço é uma só, `particular_preco_grava`, chamada pela versão logada e pela do webhook. A
 ficha do Shinkai acha o vendedor pelo e-mail do login e o cliente pelo telefone (ou o cadastra). O canal com o
 particular vai ser WhatsApp, e haverá um link de anúncio com tráfego pago — os dois ainda por fazer.
+
+**O WhatsApp da venda a particular (0189, no mesmo dia).** Um quarto uso de número, `particular` (Números do WhatsApp
+→ "Venda a particular"): não vira lead e não vai ao adm. É a caixa do vendedor, Venda a particular → WhatsApp (a mesma
+`TelaConversas`, com `particular`). O `fora_vendedor` de `wa_conversa` e `wa_mensagem` deixa o vendedor ler só as
+conversas desses números, e a `wa_procurar` o prende ao uso particular; conversa nova, ele só começa por esse número
+(o servidor confere). **A regra é em CASE, não em OR**: com OR o banco testava a conversa linha a linha também para
+quem não é vendedor, e as mensagens de 30 dias foram de 1,7 s para 3,2 s; com CASE, 1,25 s contra 1,29 s da regra
+antiga, medido no mesmo ensaio. Quem escreve pela primeira vez num número particular vira cliente do CRM, etapa Novo,
+sem vendedor (gatilho `wa_conversa_vira_cliente`, que nunca derruba a mensagem); dentro da conversa,
+`ClienteDaConversa` mostra a etapa, o momento e a ficha, e abre o perfil e a ficha ali. **No editor do Supabase o
+script inteiro é uma transação**: um `begin … rollback` de teste colado junto da migração desfaz a migração — rode os
+testes separados.

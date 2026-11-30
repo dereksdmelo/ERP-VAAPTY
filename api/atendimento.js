@@ -3629,8 +3629,13 @@ module.exports = async function handler(req, res) {
       if (fone.length === 10 || fone.length === 11) fone = `55${fone}`;
       if (!/^55\d{10,11}$/.test(fone)) return res.status(400).json({ erro: "Telefone com DDD, por exemplo (47) 99999-9999." });
       const slug = String(c.canal || "").trim();
-      const ca = (await banco(`${URL_BASE}/rest/v1/wa_canal?select=slug,nome,ativo&slug=eq.${encodeURIComponent(slug)}`, { headers: cabecalhos(tok) }) || [])[0];
+      const ca = (await banco(`${URL_BASE}/rest/v1/wa_canal?select=slug,nome,ativo,uso&slug=eq.${encodeURIComponent(slug)}`, { headers: cabecalhos(tok) }) || [])[0];
       if (!ca) return res.status(404).json({ erro: "Escolha o número que vai mandar." });
+      // O vendedor (0189) só começa conversa pelo número da venda a particular.
+      if (ca.uso !== "particular") {
+        const p = await banco(`${URL_BASE}/rest/v1/perfil?select=papel&id=eq.${donoDoToken(tok)}`, { headers: cabecalhos(tok) }).catch(() => null);
+        if (p && p[0] && p[0].papel === "vendedor") return res.status(403).json({ erro: "O vendedor manda só pelo número da venda a particular." });
+      }
       if (ca.ativo === false) return res.status(409).json({ erro: "Este número está desativado." });
       const segredo = process.env.PONTE_SEGREDO || "";
       const base = process.env.PONTE_URL || "";
@@ -3951,7 +3956,8 @@ module.exports = async function handler(req, res) {
        * conferida uma vez. Falhar aqui diz o que houve — antes era um
        * "Falha interna" no alto da caixa. */
       const can = String(req.query.canal || "").replace(/[^\w-]/g, "");
-      const uso = String(req.query.operacao || "") === "1" ? "operacao" : String(req.query.negociacao || "") === "1" ? "negociacao" : null;
+      const uso = String(req.query.operacao || "") === "1" ? "operacao" : String(req.query.negociacao || "") === "1" ? "negociacao"
+        : String(req.query.particular || "") === "1" ? "particular" : null;
       try {
         const ms = await banco(`${URL_BASE}/rest/v1/rpc/wa_procurar`, { method: "POST", headers: json(tok),
           body: JSON.stringify({ p_q: q, p_uso: uso, p_comercial: String(req.query.comercial || "") === "1" ? true : null,
@@ -3974,7 +3980,9 @@ module.exports = async function handler(req, res) {
     const soComercial = String(req.query.comercial || "") === "1";
     // `negociacao=1` (0122): o número dos negociadores — nem lead, nem adm.
     const soNegociacao = String(req.query.negociacao || "") === "1";
-    const emb = canal || soOperacao || soComercial || soNegociacao ? "wa_canal!inner(slug,nome,atendente,comercial,uso)" : "wa_canal(slug,nome,atendente,comercial,uso)";
+    // `particular=1` (0189): o número da venda a particular — a caixa do vendedor.
+    const soParticular = String(req.query.particular || "") === "1";
+    const emb = canal || soOperacao || soComercial || soNegociacao || soParticular ? "wa_canal!inner(slug,nome,atendente,comercial,uso)" : "wa_canal(slug,nome,atendente,comercial,uso)";
     const partes = [
       `select=id,telefone,nome,grupo,ultima_em,primeira_em,ultima_de_fora,respondida_em,lida_em,nao_lida,anuncio,atendimento_id,lead_id,${emb}`,
       "order=ultima_em.desc",
@@ -3984,6 +3992,7 @@ module.exports = async function handler(req, res) {
     if (soOperacao) partes.push("wa_canal.uso=eq.operacao");
     if (soComercial) partes.push("wa_canal.comercial=eq.true");
     if (soNegociacao) partes.push("wa_canal.uso=eq.negociacao");
+    if (soParticular) partes.push("wa_canal.uso=eq.particular");
     const busca = String(req.query.busca || "").trim();
     if (busca) {
       // Vírgula e parêntese são sintaxe do `or=` do PostgREST: um nome
@@ -4191,7 +4200,7 @@ module.exports = async function handler(req, res) {
       if (typeof c2.ativo === "boolean") mud.ativo = c2.ativo;
       if (typeof c2.comercial === "boolean") { mud.comercial = c2.comercial; mud.uso = c2.comercial ? "comercial" : "operacao"; }
       // O uso (0122): pré-venda (vira lead), operação (o adm) ou negociação.
-      if (["comercial", "operacao", "negociacao"].indexOf(String(c2.uso)) >= 0) { mud.uso = c2.uso; mud.comercial = c2.uso === "comercial"; }
+      if (["comercial", "operacao", "negociacao", "particular"].indexOf(String(c2.uso)) >= 0) { mud.uso = c2.uso; mud.comercial = c2.uso === "comercial"; }
       // A Flávia responde este número (0075). Ligar marca o momento: ela
       // só responde o que chegar DEPOIS, nunca a fila que já estava lá.
       if (typeof c2.ia_responde === "boolean") {
