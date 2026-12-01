@@ -63,7 +63,36 @@ export class Ponte extends Container {
       try { await this.destroy(); } catch (e) { erro = String((e && e.message) || e).slice(0, 150); }
       return Response.json({ ok: !erro, reiniciando: true, antes: antes, erro: erro || undefined });
     }
-    return this.containerFetch(req);
+    if (u.pathname === "/_saude") return Response.json({ ok: true, reinicios: (await this.ctx.storage.get("reinicios")) || [] });
+    return this.vigiar(await this.containerFetch(req));
+  }
+
+  /* O CONTAINER TRAVADO SE REINICIA SOZINHO (01/12/2026). Em 01/12 o container ficou ligado e "saudável" para a
+     biblioteca, mas o programa parou de aceitar conexão: toda chamada voltava 500 "Error proxying request to container:
+     Container is taking too long to accept the connection". Caíram juntos o WhatsApp inteiro e a nota fiscal (que sai
+     por aqui), e só voltou com o "Reiniciar" à mão. Agora três falhas de proxy em 10 minutos derrubam o container — o
+     cron do ERP pergunta o estado de cada número de 5 em 5 minutos, então a próxima volta o liga de novo, e as sessões
+     estão no cofre de cada número (sem QR). No máximo um reinício a cada 15 minutos: se não adiantar, não vira laço. */
+  async vigiar(r) {
+    const ct = r.headers.get("content-type") || "";
+    if (r.status !== 500 || ct.includes("json")) { if (this.falhas) this.falhas = []; return r; }
+    const texto = await r.text();
+    const deProxy = /^(Error proxying request to container|Container suddenly disconnected|Failed to start container)/.test(texto);
+    if (deProxy) {
+      const agora = Date.now();
+      this.falhas = (this.falhas || []).filter((t) => agora - t < 10 * 60000).concat(agora);
+      const ultimo = (await this.ctx.storage.get("reiniciado_em")) || 0;
+      if (this.falhas.length >= 3 && agora - ultimo > 15 * 60000) {
+        this.falhas = [];
+        await this.ctx.storage.put("reiniciado_em", agora);
+        const log = ((await this.ctx.storage.get("reinicios")) || []).slice(-19);
+        log.push({ em: new Date(agora).toISOString(), motivo: texto.slice(0, 160) });
+        await this.ctx.storage.put("reinicios", log);
+        console.warn("ponte travada, reiniciando o container:", texto.slice(0, 160));
+        try { await this.destroy(); } catch (e) { console.error("não consegui reiniciar:", String((e && e.message) || e)); }
+      }
+    }
+    return new Response(texto, { status: r.status, headers: r.headers });
   }
 
   /* A sessao: GET devolve tudo, PUT grava um lote (null apaga), DELETE zera (desconectado). O DO

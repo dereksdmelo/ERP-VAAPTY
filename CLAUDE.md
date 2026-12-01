@@ -2054,6 +2054,13 @@ cofre da sessão (`/_auth`) — nada pede QR. Na passagem, o container antigo de
 o novo conectar (`/_aposentar`, uma vez): duas conexões com a mesma sessão estragam as chaves. **"Reiniciar"
 agora reinicia todos os números juntos** (voltam sozinhos, sem QR). O texto abaixo é do desenho anterior.
 
+**O container travado se reinicia sozinho (01/12/2026).** Nesse dia ele ficou ligado e "saudável" para a biblioteca,
+mas o programa parou de aceitar conexão: toda chamada voltava 500 "Container is taking too long to accept the
+connection" — o WhatsApp inteiro e a nota fiscal (que sai pela ponte, decisão 74) caíram juntos, até o "Reiniciar" à
+mão. Agora `vigiar` (no `src/index.js` da ponte) conta as falhas de proxy: três em 10 minutos derrubam o container, e a
+volta seguinte do cron o liga de novo, sem QR. No máximo um reinício a cada 15 minutos, para não virar laço; cada um
+fica em `/_saude?canal=<número>`. **O erro da nota agora traz a resposta crua da ponte**, para a causa aparecer na tela.
+
 **Um container por número, então `max_instances` é o teto de números
 ligados ao mesmo tempo.** Estava em 4 — com a loja, as duas IAs, a TV e
 o administrativo já estourava, e o sintoma seria um canal que nunca sai
