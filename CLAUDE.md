@@ -6619,7 +6619,11 @@ no contador de ligações e a anotação vai às observações. O gerente distri
 em que o lead ENTROU, fases do quadro (novo, agendar, contato futuro, não veio,
 perdido), origens, só os sem dono, um teto; os pesos dividem (roda com pesos,
 os novos e os velhos misturados entre todos). Ficam de fora quem já tem hora
-marcada ou veio, quem não tem telefone e quem é de fora da região. O negociador
+marcada ou veio, quem não tem telefone e quem é de fora da região. **Veio é ter vindo à loja alguma vez**
+(01/12/2026, o Derek: *"os que já vieram viram FLUXO e devem entrar na recuperação normal"*): lead com atendimento
+ligado, ou cujo telefone (DDD + oito últimos) já teve atendimento, não é distribuído — a prévia diz quantos —, e o
+que já estava designado assim some da lista e do placar. O que veio DEPOIS da designação, pelo agendamento da
+recuperação, continua lá, como resultado. O negociador
 trabalha na ordem: retornar hoje, nunca procurados, já procurados (o mais
 antigo primeiro), retornos futuros; Ligar abre o discador do celular
 (`tel:`), WhatsApp o wa.me — os dois contam a tentativa e deixam uma linha nas

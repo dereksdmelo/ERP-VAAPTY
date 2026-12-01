@@ -32271,7 +32271,7 @@ function DistribuirLeads({ negs, aoFeito }) {
         <div className="flex flex-wrap gap-1.5">{ORIGENS.map(([k, r]) => chip(origens.indexOf(k) >= 0, r, () => marca(origens, setOrigens, k)))}</div>
       </div>
       <p className="text-[13.5px]">
-        {!previa ? "Contando…" : <><b>{previa.total}</b> leads com telefone neste filtro{previa.sem_telefone ? ` (${previa.sem_telefone} sem telefone ficam de fora)` : ""}{!livres && previa.ja_designados ? ` · ${previa.ja_designados} já são de alguém e vão mudar de dono` : ""}.</>}
+        {!previa ? "Contando…" : <><b>{previa.total}</b> leads com telefone neste filtro{previa.sem_telefone ? ` (${previa.sem_telefone} sem telefone ficam de fora)` : ""}{!livres && previa.ja_designados ? ` · ${previa.ja_designados} já são de alguém e vão mudar de dono` : ""}{previa.ja_vieram ? ` · ${previa.ja_vieram} já vieram à loja e ficam de fora (são da Recuperação normal)` : ""}.</>}
       </p>
       <div>
         <div className="mb-1 text-[12px]" style={{ color: C.mute }}>Quem recebe — o peso decide a parte de cada um (1 para todos = igual; 2 = o dobro)</div>

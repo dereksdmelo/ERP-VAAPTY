@@ -1933,7 +1933,7 @@ async function leads(req, res, tok) {
     const pf = (await banco(`${REST("perfil")}?select=id,nome,papel&id=eq.${eu}`, { headers: cabecalhos(tok) }) || [])[0] || {};
     const gerente = pf.papel === "gerente";
     const filtroRec = (q) => {
-      const f = ["excluido_em=is.null", "status=not.in.(agendado,confirmado,compareceu)"];
+      const f = ["excluido_em=is.null", "atendimento_id=is.null", "status=not.in.(agendado,confirmado,compareceu)"];
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.de || ""))) f.push(`criado_em=gte.${q.de}T00:00:00-03:00`);
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.ate || ""))) f.push(`criado_em=lte.${q.ate}T23:59:59-03:00`);
       const fases = String(q.fases || "").split(",").filter(Boolean);
@@ -1964,13 +1964,27 @@ async function leads(req, res, tok) {
       }
       return out;
     };
+    /* QUEM JÁ VEIO À LOJA NÃO É LEAD A RECUPERAR (01/12/2026, o Derek: "os que já vieram viram FLUXO e devem entrar
+     * na RECUPERAÇÃO normal, não na de leads"). Veio = o lead tem atendimento ligado, ou o telefone dele (DDD + oito
+     * últimos) já teve atendimento. Devolve, por telefone, a hora do PRIMEIRO atendimento. */
+    const atendidosPorFone = async () => {
+      const m = {};
+      for (let pg = 0; pg < 10; pg++) {
+        const l = await banco(`${REST("atendimento")}?select=cliente_telefone,criado_em&cliente_telefone=not.is.null&order=criado_em.asc&offset=${pg * 1000}&limit=1000`, { headers: cabecalhos(tok) });
+        (l || []).forEach((a) => { const k = chaveFone(a.cliente_telefone); if (k && !m[k]) m[k] = a.criado_em; });
+        if (!l || l.length < 1000) break;
+      }
+      return m;
+    };
+    const jaVeio = (l, porFone) => !!l.atendimento_id || !!porFone[chaveFone(l.telefone)];
 
     if (req.method === "GET" && acaoRec === "recup-previa") {
       if (!gerente) return res.status(403).json({ erro: "Só o gerente distribui leads." });
-      const ls = await lerTodos("id,status,recuperador_id,telefone", filtroRec(req.query), 10000);
+      const [ls0, porFone] = await Promise.all([lerTodos("id,status,recuperador_id,telefone,atendimento_id", filtroRec(req.query), 10000), atendidosPorFone()]);
+      const ls = ls0.filter((l) => !jaVeio(l, porFone));
       const comFone = ls.filter((l) => String(l.telefone || "").replace(/\D/g, "").length >= 10);
       return res.status(200).json({ total: comFone.length, sem_telefone: ls.length - comFone.length,
-        ja_designados: comFone.filter((l) => l.recuperador_id).length });
+        ja_designados: comFone.filter((l) => l.recuperador_id).length, ja_vieram: ls0.length - ls.length });
     }
 
     if (req.method === "POST" && acaoRec === "recup-distribuir") {
@@ -1980,7 +1994,9 @@ async function leads(req, res, tok) {
         .map((p) => ({ perfil_id: p.perfil_id, nome: texto(p.nome) || "", peso: Number(p.peso) }));
       if (!pesos.length) return res.status(400).json({ erro: "Escolha ao menos um negociador." });
       const q = { de: c.de, ate: c.ate, fases: (c.fases || []).join(","), origens: (c.origens || []).join(","), livres: c.livres ? "1" : "", foraRegiao: c.foraRegiao ? "1" : "" };
-      let ls = (await lerTodos("id,telefone,criado_em", filtroRec(q), 10000)).filter((l) => String(l.telefone || "").replace(/\D/g, "").length >= 10);
+      const porFone = await atendidosPorFone();
+      let ls = (await lerTodos("id,telefone,criado_em,atendimento_id", filtroRec(q), 10000))
+        .filter((l) => String(l.telefone || "").replace(/\D/g, "").length >= 10 && !jaVeio(l, porFone));
       const limite = Number(c.limite) > 0 ? Math.floor(Number(c.limite)) : 0;
       if (limite) ls = ls.slice(0, limite);
       if (!ls.length) return res.status(409).json({ erro: "Nenhum lead com telefone neste filtro." });
@@ -2024,9 +2040,19 @@ async function leads(req, res, tok) {
       if (quem !== eu && !gerente) return res.status(403).json({ erro: "Cada um vê a própria lista." });
       const sel = "id,nome,telefone,carro,cidade,origem,status,criado_em,agendado_para,proximo_contato,observacoes,ligacoes,ultima_ligacao_em," +
         "recuperador_id,recuperador_nome,recuperacao_em,recuperacao_tocado_em,agendado_por_nome,agendado_em,atendimento_id," +
-        "atendimento:atendimento_id(data,chegada_em,status,negociador_nome)";
+        "atendimento:atendimento_id(data,chegada_em,status,negociador_nome,criado_em)";
       const f = quem === "*" ? "recuperador_id=not.is.null&excluido_em=is.null" : `recuperador_id=eq.${quem}&excluido_em=is.null`;
-      const ls = await lerTodos(sel, f, 6000);
+      const [ls1, porFone] = await Promise.all([lerTodos(sel, f, 6000), atendidosPorFone()]);
+      // Quem já tinha vindo à loja ANTES de ser designado sai da lista e do placar: é da Recuperação normal (o
+      // atendimento dele). O que veio DEPOIS, pelo agendamento da recuperação, fica — é o resultado dela.
+      const ls = ls1.filter((l) => {
+        const desde = l.recuperacao_em || "";
+        const at = l.atendimento && l.atendimento.criado_em;
+        const fone = porFone[chaveFone(l.telefone)];
+        if (l.atendimento_id && at && at >= desde) return true;
+        if (l.atendimento_id) return false;
+        return !fone;
+      });
       // O placar, por pessoa: designados, procurados, agendados, vieram.
       const placar = {};
       ls.forEach((l) => {
