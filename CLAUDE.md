@@ -7044,6 +7044,13 @@ anterior, duas vezes por hora, com o IA_SEGREDO); o botão da tela gera na hora 
 pessoa por mês: a guarda olha a linha em 7.01 com o investidor na competência (inclusive o título ligado ao
 extrato, que fica cancelado com `extrato_id`).
 
+**A competência do juro não se troca (0193, 01/12/2026).** O juro de novembro do Derek nasceu certo (competência
+11, vence 05/12), alguém o passou para 12/2026 porque é pago em dezembro, e o cron, procurando o de novembro pela
+competência, gerou outro — R$ 2.900 em dobro (o a mais foi cancelado). Um gatilho recusa a troca de competência em
+linha com origem `juros_investidor`/`juros_capitalizado`; quando ele é pago se muda pelo vencimento. E a
+Conciliação não mostrava o seletor de investidor: a lista não trazia `pede_investidor` da categoria. O investidor
+sem CPF no cadastro (Zilma, Kleiton) não é reconhecido sozinho no extrato.
+
 **Centro de custo no financeiro inteiro**: `fin_lancamento.centro_custo_id` (e `fin_conta_fixa`, que passa ao
 título). Escolhe-se no título, na linha da conciliação (seletor pequeno sob a descrição) e na conta fixa; a linha
 com investidor herda o centro dele (gatilho). O **DRE filtra por centro** (`?centro=<id>|sem`): com filtro, só as
