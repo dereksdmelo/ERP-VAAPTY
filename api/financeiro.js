@@ -3956,7 +3956,8 @@ async function viaPonte(req, tok) {
         body: JSON.stringify({ url, method: (init && init.method) || "POST", headers: (init && init.headers) || {}, body: (init && init.body) || "",
           key: process.env.NFSE_KEY_PEM, cert: process.env.NFSE_CERT_PEM, binario: !!(init && init.binario) }),
       });
-      const d = await r.json().catch(() => ({ ok: false, erro: `a ponte respondeu ${r.status}` }));
+      const cru = await r.text().catch(() => "");
+      let d; try { d = JSON.parse(cru); } catch (e) { d = { ok: false, erro: `a ponte respondeu ${r.status}${cru ? ` (${cru.replace(/\s+/g, " ").slice(0, 160)})` : ""}` }; }
       if (!d.ok) throw new Error(`Não cheguei à Receita: ${d.erro || "a ponte não respondeu"}.`);
       if (init && init.binario) return { status: d.status, tipo: d.tipo || "", base64: d.base64 ? d.corpo : null, corpo: d.base64 ? "" : d.corpo };
       return new Response(d.corpo || "", { status: d.status >= 200 && d.status <= 599 ? d.status : 502 });
