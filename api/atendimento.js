@@ -1804,6 +1804,32 @@ async function vez(req, res, tok) {
       const ok = await banco(`${URL_BASE}/rest/v1/rpc/fila_estornar`, { method: "POST", headers: json(tok), body: JSON.stringify({ p_evento: c.evento_id }) });
       return res.status(200).json({ ok: ok === true });
     }
+    /* A ORDEM DO DIA, À MÃO (01/12/2026, o Derek: "ordem de atendimento
+     * negociadores. precisa ser editável pelos gerentes"). A lista nova
+     * substitui a congelada (fila_dia); quem chegar depois continua
+     * entrando no fim. A roda não pula: o ponteiro fica em quem estava. */
+    if (tipo === "ordem") {
+      const s = await estadoDaFila(tok);
+      const ids = Array.isArray(c.ordem) ? c.ordem.map(String) : [];
+      const doDia = s.circulo.slice();
+      const iguais = ids.length === doDia.length && new Set(ids).size === ids.length && ids.every((id) => doDia.indexOf(id) >= 0);
+      if (!iguais) return res.status(409).json({ erro: "A fila mudou enquanto você editava. Abra de novo e mova outra vez." });
+      const antes = s.congelada || [];
+      const ordem = ids.map((id) => {
+        const p = s.pessoas.find((x) => x.perfil_id === id) || {};
+        const v = antes.find((x) => x.perfil_id === id) || {};
+        return { perfil_id: id, nome: p.nome, indice_at: v.indice_at != null ? v.indice_at : p.indice_dia,
+          indice_anterior: v.indice_anterior != null ? v.indice_anterior : p.indice_anterior, manual: true };
+      });
+      const r = await banco(`${REST("fila_dia")}?on_conflict=dia`, {
+        method: "POST", headers: json(tok, { Prefer: "resolution=merge-duplicates,return=representation" }),
+        body: JSON.stringify({ dia: s.hoje, ordem }),
+      });
+      if (!Array.isArray(r) || !r.length) return res.status(403).json({ erro: "O banco não gravou a ordem." });
+      // O registro diz quem mexeu (0192). Sem a migração, a ordem vale do mesmo jeito.
+      await gravarEventos(tok, [{ dia: s.hoje, tipo: "ordem", motivo: texto(c.motivo) || ("ordem: " + ordem.map((o) => o.nome).join(", ")) }]).catch(() => {});
+      return res.status(200).json({ ok: true });
+    }
     const quem = String(c.perfil_id || "");
     if (!RX_UUID.test(quem)) return res.status(400).json({ erro: "perfil_id inválido." });
     const s = await estadoDaFila(tok);
@@ -1854,6 +1880,7 @@ async function vez(req, res, tok) {
   return res.status(200).json({
     dia: s.hoje, competencia: s.mes.comp, aberto: s.aberto,
     congelada_em: s.congelada ? true : false,
+    ordem_manual: !!(s.congelada && s.congelada.some((x) => x.manual)),
     transbordo_cfg: s.tbCfg,
     ordem,
     vez: s.vez ? s.vez.quem : null, vez_via: s.vez ? s.vez.via : null,
@@ -1865,7 +1892,7 @@ async function vez(req, res, tok) {
       // "por que a vez pulou fulano" (04/11/2026, o Marcos). Só o gerente
       // lê o perfil dos outros; para o resto, fica sem o nome.
       const ult = s.eventos.slice(-80).reverse();
-      const ids = Array.from(new Set(ult.filter((e) => e.tipo === "correcao" || e.tipo === "credito").map((e) => e.por).filter(Boolean)));
+      const ids = Array.from(new Set(ult.filter((e) => e.tipo === "correcao" || e.tipo === "credito" || e.tipo === "ordem").map((e) => e.por).filter(Boolean)));
       let nomes = {};
       if (ids.length) {
         const l = await banco(`${URL_BASE}/rest/v1/perfil?select=id,nome&id=in.(${ids.join(",")})`, { headers: cabecalhos(tok) }).catch(() => []);

@@ -4204,6 +4204,14 @@ dia. `noTransbordo` e a regra moram em `regras/fila.js`. Na mesma leva:
 correção para o André Ricardo) e **"tirar uma vez devida"** desfaz um
 "devolver" a mais.
 
+**A ordem da roda se edita (0192, 01/12/2026, o Derek: *"ordem de atendimento negociadores. precisa ser editável pelos
+gerentes"*).** Na Fila da vez, "editar a ordem" põe setas ↑ ↓ em cada linha; cada toque grava a lista inteira em
+`fila_dia` (`?recurso=vez&acao=corrigir`, `tipo: "ordem"`, só gerente), com `manual: true` em cada item, e o cabeçalho
+passa a dizer "definida pelo gerente". Vale antes do primeiro cliente também (congela já com a ordem dele). A lista tem
+de ser exatamente a do dia — se alguém chegou no meio, o servidor recusa com 409 e a tela relê. O ponteiro não se
+mexe: a vez continua em quem estava; quem chegar depois entra no fim. O registro ganha "o gerente mudou a ordem da roda"
+com quem mexeu (o tipo `ordem` em `fila_evento` é da 0192; sem ela, a ordem grava e só o registro falta).
+
 **Quem acabou de ficar livre espera (0164, 23/11/2026, o Derek: *"quando alguém marca que está livre, tem que passar
 pelo menos 10 minutos pra ser a vez dele… configurável pelo gestor"*).** É contra quem deixa o atendimento aberto, ou
 fica fora da fila, e se libera bem na hora em que chega o cliente que quer. Por `espera_livre_ms` (`config_loja.

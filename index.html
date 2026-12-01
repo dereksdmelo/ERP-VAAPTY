@@ -31494,7 +31494,7 @@ const pctFmt = (n) => `${Math.round((Number(n) || 0) * 100)}%`;
 const TIPO_EVENTO = {
   vez: "pegou a vez", pulou: "pulado — estava atendendo", perdeu: "perdeu a vez",
   especifico: "atendeu a pedido (não conta)", fora_da_vez: "atendeu fora da vez",
-  correcao: "o gerente pôs a vez", credito: "o gerente devolveu a vez",
+  correcao: "o gerente pôs a vez", credito: "o gerente devolveu a vez", ordem: "o gerente mudou a ordem da roda",
 };
 const VIA_VEZ = { roda: "", correcao: "posta pelo gerente", credito: "a vez que devia", todos_ocupados: "todos ocupados", repasse: "repasse" };
 const RESPOSTA = { aceitou: "aceitou", passou: "passou a vez", expirou: "não respondeu em 3 min" };
@@ -32776,6 +32776,7 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
   const [erro, setErro] = useState("");
   const [indo, setIndo] = useState("");
   const [corrigir, setCorrigir] = useState(false);
+  const [editarOrdem, setEditarOrdem] = useState(false);
   const gerente = !!(perfil && perfil.papel === "gerente");
 
   const carregar = () => lerVez().then((x) => { setD(x); setErro(""); }).catch((e) => setErro(e.message));
@@ -32791,6 +32792,17 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
     catch (e) { setErro(e.message); }
     setIndo("");
   };
+  /* A ORDEM À MÃO (01/12/2026, o Derek): o gerente sobe e desce na roda.
+   * Cada toque grava a lista inteira; a tela troca na hora. */
+  const mover = (i, delta) => {
+    const lista = (d.ordem || []).slice();
+    const j = i + delta;
+    if (j < 0 || j >= lista.length) return;
+    [lista[i], lista[j]] = [lista[j], lista[i]];
+    setD({ ...d, ordem: lista });
+    fazer("ordem", "corrigir", { tipo: "ordem", ordem: lista.map((p) => p.perfil_id) });
+  };
+  const colunas = editarOrdem ? "grid-cols-[60px_1fr_60px_60px_80px_80px_80px]" : "grid-cols-[28px_1fr_60px_60px_80px_80px_80px]";
 
   if (!d) return (
     <div>
@@ -32815,7 +32827,7 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
   return (
     <div>
       <Cabecalho titulo="Fila da vez"
-        sub={`${d.congelada_em ? "Ordem do dia congelada no primeiro cliente" : "Ordem pelo índice AT de " + rotuloMes(d.competencia)}${d.aberto ? "" : " · fora do horário da loja: só quem está aqui, sem perder a vez"}`}
+        sub={`${d.ordem_manual ? "Ordem do dia definida pelo gerente" : d.congelada_em ? "Ordem do dia congelada no primeiro cliente" : "Ordem pelo índice AT de " + rotuloMes(d.competencia)}${d.aberto ? "" : " · fora do horário da loja: só quem está aqui, sem perder a vez"}`}
         acao={eu && (eu.presente
           ? <button onClick={() => fazer("eu", "saiu")} disabled={!!indo}
               className="rounded-lg border px-3 py-2 text-[13.5px] font-semibold" style={{ borderColor: C.line, color: C.ink }}>
@@ -32856,9 +32868,16 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
       <EsperaDaFila d={d} gerente={gerente} aoMudar={carregar} />
       <TransbordoDaFila d={d} gerente={gerente} aoMudar={carregar} todos={todos} />
 
+      {gerente && (d.ordem || []).length > 1 && (
+        <div className="mb-1.5 flex flex-wrap items-baseline justify-end gap-x-3 text-[13px]">
+          {editarOrdem && <span style={{ color: C.mute }}>Suba ou desça com as setas. A roda continua em quem ela estava; quem chegar depois entra no fim.</span>}
+          <button onClick={() => setEditarOrdem(!editarOrdem)} className="font-semibold" style={{ color: C.roxo }}>
+            {editarOrdem ? (indo === "ordem" ? "gravando…" : "pronto") : "editar a ordem"}</button>
+        </div>
+      )}
       <div className="overflow-x-auto rounded-xl border" style={{ borderColor: C.line, background: C.paper }}>
         <div className="min-w-[720px]">
-          <div className="grid grid-cols-[28px_1fr_60px_60px_80px_80px_80px] gap-2 border-b px-3 py-2 text-[11px] uppercase tracking-wide"
+          <div className={`grid ${colunas} gap-2 border-b px-3 py-2 text-[11px] uppercase tracking-wide`}
             style={{ borderColor: C.line, color: C.mute }}>
             <span>#</span><span>a roda de hoje</span>
             <span className="text-right">fluxo</span><span className="text-right">fech.</span>
@@ -32867,8 +32886,16 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
           {(d.ordem || []).map((p, i) => (
             <div key={p.perfil_id} className="border-b px-3 py-2.5 last:border-b-0"
               style={{ borderColor: C.line, background: p.perfil_id === d.vez ? C.roxoFraco : "transparent", opacity: p.presente || p.atendendo.length ? 1 : 0.7 }}>
-              <div className="grid grid-cols-[28px_1fr_60px_60px_80px_80px_80px] items-baseline gap-2 text-[14px]">
-                <span style={{ fontFamily: F.mono, color: C.mute }}>{i + 1}</span>
+              <div className={`grid ${colunas} items-baseline gap-2 text-[14px]`}>
+                {editarOrdem
+                  ? <span className="flex items-center gap-1" style={{ fontFamily: F.mono, color: C.mute }}>
+                      {i + 1}
+                      <button onClick={() => mover(i, -1)} disabled={!!indo || i === 0} aria-label={`Subir ${p.nome}`}
+                        className="rounded border px-1 leading-none" style={{ borderColor: C.line, color: i === 0 ? C.line : C.roxo }}>↑</button>
+                      <button onClick={() => mover(i, 1)} disabled={!!indo || i === d.ordem.length - 1} aria-label={`Descer ${p.nome}`}
+                        className="rounded border px-1 leading-none" style={{ borderColor: C.line, color: i === d.ordem.length - 1 ? C.line : C.roxo }}>↓</button>
+                    </span>
+                  : <span style={{ fontFamily: F.mono, color: C.mute }}>{i + 1}</span>}
                 <span className="min-w-0">
                   <b>{p.nome}</b>
                   <span className="ml-2 text-[12px]" style={{ color: C.mute }}>chegou {horaSP(p.chegou_em)}</span>
@@ -32943,7 +32970,7 @@ function TelaFilaDaVez({ perfil, aoAbrir }) {
         {(d.eventos || []).map((e) => (
           <div key={e.id} className="flex flex-wrap items-baseline gap-x-2 border-b px-3 py-1.5 text-[13px] last:border-b-0" style={{ borderColor: C.line }}>
             <span style={{ fontFamily: F.mono, color: C.mute }}>{horaSP(e.criado_em)}</span>
-            <b>{e.nome || "—"}</b>
+            {e.tipo !== "ordem" && <b>{e.nome || "—"}</b>}
             <span>{e.tipo === "credito" && e.via === "tirar" ? "o gerente tirou uma vez devida" : (TIPO_EVENTO[e.tipo] || e.tipo)}{e.tipo === "vez" && VIA_VEZ[e.via] ? ` (${VIA_VEZ[e.via]})` : ""}</span>
             {e.resposta && <span style={{ color: e.resposta === "aceitou" ? C.verde : C.laranja }}>· {RESPOSTA[e.resposta]}</span>}
             {e.penalizado && <span style={{ color: e.estornado_em ? C.mute : C.laranja, textDecoration: e.estornado_em ? "line-through" : "none" }}>· perdeu atendimento</span>}
