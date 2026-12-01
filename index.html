@@ -22751,7 +22751,7 @@ function FinLancamentos({ comp, aoIrTitulos }) {
     // A linha muda na hora; o servidor confirma por baixo.
     setD((x) => x && { ...x, lancamentos: x.lancamentos.map((y) => (y.id !== l.id ? y : {
       ...y, ...mud,
-      ...(mud.categoria_id !== undefined ? { fin_categoria: mud.categoria_id ? { ...(y.fin_categoria || {}), id: mud.categoria_id, nome: catNome(mud.categoria_id) } : null } : {}),
+      ...(mud.categoria_id !== undefined ? { fin_categoria: mud.categoria_id ? { ...(cats.filter((c) => c.id === mud.categoria_id)[0] || {}), id: mud.categoria_id, nome: catNome(mud.categoria_id) } : null } : {}),
     })) });
     try {
       const r = await fin("lancamento", { id: l.id }, finJson("PATCH", mud)); carregar(true);

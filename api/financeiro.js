@@ -273,7 +273,7 @@ async function funcionario(req, res, tok) {
 
 const TIPOS_NEG = ["pagto_cliente", "quitacao", "debitos", "pagto_lojista", "reembolso", "outro"];
 const SITUACOES = ["aberto", "efetivado", "cancelado"];
-const CAMPOS_LANC = "*,fin_categoria(id,nome,grupo,no_dre,pede_funcionario),fin_conta_fixa(id,nome)," +
+const CAMPOS_LANC = "*,fin_categoria(id,nome,grupo,no_dre,pede_funcionario,pede_investidor),fin_conta_fixa(id,nome)," +
   "fin_conta(id,nome,empresa),fin_favorecido(id,nome,documento),estoque(id,veiculo(placa,marca_modelo)),fin_funcionario(id,nome),fin_investidor(id,nome)," +
   "fin_rateio(id,valor,categoria_id,estoque_id,tipo_negociacao,funcionario_id,descricao)";
 
