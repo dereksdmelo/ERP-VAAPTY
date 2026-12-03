@@ -16284,9 +16284,10 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
                   <tr key={e.id} onClick={aoAbrir ? () => aoAbrir(e.id) : undefined} title="Abrir a ficha do carro"
                     className={aoAbrir ? "cursor-pointer hover:brightness-[0.97]" : ""} style={{ background: e.rent_conferido_em ? "#EAF6EF" : z }}>
                     {td(<label onClick={(ev) => ev.stopPropagation()} className="flex cursor-pointer items-center justify-center gap-1"
-                        title={e.rent_conferido_em ? `Conferido por ${e.rent_conferido_por_nome || "—"} em ${new Date(e.rent_conferido_em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}. Desmarque para conferir de novo.` : "Marque quando tiver conferido este carro"}>
+                        title={e.rent_conferido_em ? `Conferido por ${e.rent_conferido_por_nome || "—"} em ${new Date(e.rent_conferido_em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}. Desmarque para conferir de novo.` : (e.rent_reconferir ? `A marca saiu sozinha: ${e.rent_reconferir}. Confira de novo e marque.` : "Marque quando tiver conferido este carro")}>
                         <input type="checkbox" checked={!!e.rent_conferido_em} disabled={!aoMudar} style={{ width: 16, height: 16, accentColor: PLAN.contaTexto }}
                           onChange={(ev) => aoMudar && aoMudar(e.id, { rent_conferido: ev.target.checked })} />
+                        {!e.rent_conferido_em && e.rent_reconferir && <span className="text-[10.5px] font-semibold" style={{ color: C.laranja, fontFamily: F.body }}>mudou</span>}
                         {e.rent_conferido_em && <span className="text-[10.5px]" style={{ color: PLAN.contaTexto, fontFamily: F.body }}>{String(e.rent_conferido_por_nome || "").split(" ")[0]}</span>}
                       </label>, { dir: "left" })}
                     {td(diaBR(e.entrou_em), { dir: "left" })}

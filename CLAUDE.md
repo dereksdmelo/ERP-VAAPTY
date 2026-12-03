@@ -4856,8 +4856,10 @@ carros deles não mudam.
 processo foi conferido aqui pela rentabilidade"*).** A primeira coluna da planilha, "Conf.", é uma caixa por carro:
 marcar grava `estoque.rent_conferido_em`, `rent_conferido_por` e o nome, carimbados pelo servidor (`rent_conferido`
 no PATCH de `?recurso=estoque`), só financeiro ou gerente. A linha conferida fica verde com o primeiro nome de quem
-conferiu, o alto diz "N de M conferidos" e o filtro separa "falta conferir". Mudar um valor do carro depois NÃO
-desmarca: quem reconfere desmarca e marca de novo.
+conferiu, o alto diz "N de M conferidos" e o filtro separa "falta conferir". **Mudar um valor do carro desmarca sozinho (0197, o Derek no
+mesmo dia)**: gatilho no banco, em `estoque` (valor de venda ou valor ao cliente) e em `estoque_custo` (linha nova,
+apagada, ou com o valor que conta — realizado, senão previsto — ou o tipo mudado; só pagar pelo valor previsto não
+desmarca). `estoque.rent_reconferir` guarda o que mudou e quem tinha conferido, e a caixa mostra "mudou" em laranja.
 
 **A previsão de rentabilidade (0118)** — o Derek: *"valores prováveis de
 venda nos carros que estão em estoque… vendendo todos, ou só alguns…
