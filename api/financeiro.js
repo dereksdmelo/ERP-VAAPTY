@@ -87,6 +87,7 @@ async function supa(url, opcoes) {
         fin_favorecido_nome: "já existe um fornecedor com esse nome",
         fin_favorecido_doc: "já existe um fornecedor com esse CNPJ/CPF",
         fin_lancamento_chave: "esse movimento do banco já foi importado",
+        fin_lancamento_conta_fixa_mes: "essa conta fixa já tem um lançamento nesse mês",
         fin_orcamento_cat: "essa categoria já foi orçada neste mês",
         fin_recibo_numero: "esse número de recibo já existe",
       };
@@ -505,6 +506,30 @@ async function lancamento(req, res, tok) {
     if (!c) return res.status(400).json({ erro: "Corpo vazio ou fora do formato JSON." });
     const l = linhaLancamento(c, tok);
     if (!Object.keys(l).length) return res.status(400).json({ erro: "Nada para atualizar." });
+    /* MUDAR A COMPETÊNCIA DE UMA LINHA DE CONTA FIXA (03/12/2026, a Amanda pelo suporte: o aluguel pago em 09/11
+     * é o de outubro, e trocar a competência dava "registro repetido"). Só cabe uma linha viva por conta fixa e
+     * mês (0096), e outubro já tinha o título PREVISTO da mesma conta, em aberto. Esse previsto é exatamente o
+     * que esta linha paga: ele sai de cena ligado a ela, como no "título → é este". Se o que está lá é outro
+     * pagamento de verdade, a recusa diz qual é. */
+    let absorvido = null;
+    if (l.competencia) {
+      const at = um(await supa(`${base("fin_lancamento")}?select=id,conta_fixa_id,competencia,situacao&id=eq.${id}`, { headers: cab(tok) }).catch(() => []));
+      if (at && at.conta_fixa_id && at.situacao !== "cancelado" && String(at.competencia).slice(0, 10) !== String(l.competencia).slice(0, 10)) {
+        const la = await supa(`${base("fin_lancamento")}?select=id,descricao,data,situacao&conta_fixa_id=eq.${at.conta_fixa_id}` +
+          `&competencia=eq.${String(l.competencia).slice(0, 10)}&situacao=neq.cancelado&id=neq.${id}`, { headers: cab(tok) }).catch(() => []) || [];
+        const real = la.filter((x) => x.situacao !== "aberto")[0];
+        if (real) {
+          const d = String(real.data || "").slice(0, 10).split("-").reverse().join("/");
+          return res.status(409).json({ erro: `Essa conta fixa já tem um pagamento nesse mês: "${real.descricao}", de ${d}. ` +
+            "Mude a competência daquele primeiro, ou use \"desfazer\" nesta linha para soltá-la da conta fixa." });
+        }
+        for (const x of la) {
+          await supa(`${base("fin_lancamento")}?id=eq.${x.id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok),
+            body: JSON.stringify(at.situacao === "efetivado" ? { situacao: "cancelado", extrato_id: id, conta_fixa_id: null } : { situacao: "cancelado", conta_fixa_id: null }) });
+          absorvido = x.descricao;
+        }
+      }
+    }
     const r = await supa(`${base("fin_lancamento")}?id=eq.${id}`, { method: "PATCH", headers: cab(tok, REP), body: JSON.stringify(l) });
     if (!um(r)) return recusado(res);
     // A DESPESA DO CARRO NA CONCILIAÇÃO VIRA CUSTO DO CARRO (27/11/2026, o Derek: "quando fizesse a conciliação
@@ -547,7 +572,7 @@ async function lancamento(req, res, tok) {
       } catch (x) { aviso = x.message; }
     }
     const fim = custo || ligado ? um(await supa(`${base("fin_lancamento")}?select=*&id=eq.${id}`, { headers: cab(tok) })) || um(r) : um(r);
-    return res.status(200).json({ ok: true, lancamento: fim, custo: custo || undefined, ligado: ligado || undefined, aviso: aviso || undefined });
+    return res.status(200).json({ ok: true, lancamento: fim, custo: custo || undefined, ligado: ligado || undefined, absorvido: absorvido || undefined, aviso: aviso || undefined });
   }
   if (req.method === "DELETE") {
     const id = String(req.query.id || "");

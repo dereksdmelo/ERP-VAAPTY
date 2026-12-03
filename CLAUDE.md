@@ -5086,6 +5086,11 @@ ir para a linha — o índice único (conta fixa, competência) da 0096 não
 aceita os dois vivos. Diferente de dividir: dividir é uma linha do
 banco que soma vários; ligar é uma linha que é um título.
 
+**Mudar a competência da linha de conta fixa (03/12/2026, a Amanda pelo suporte).** O aluguel pago em 09/11 é o de
+outubro; trocar a competência da linha dava "registro repetido", porque outubro já tinha o título previsto da mesma
+conta fixa, em aberto (índice da 0096). Agora o PATCH do lançamento faz a linha absorver esse previsto (cancelado, com
+`extrato_id` nela, como no "é este"); se o que está no mês é outro pagamento de verdade, recusa dizendo qual.
+
 **A linha não pula de lugar ao ser preenchida (27/11/2026, um vídeo do financeiro).** Escolher o carro numa linha
 da Conciliação a mandava para baixo de outra, e o próximo clique caía na linha errada. As linhas de uma importação
 nascem com o mesmo `criado_em`, e no empate de `data, criado_em` o Postgres devolve na ordem física — a linha
