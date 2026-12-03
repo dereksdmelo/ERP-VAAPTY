@@ -2501,7 +2501,7 @@ const VAZIO = {
   // espera
   esperaIniciadaEm: null, notasEspera: "",
   // escuta: só liga depois do consentimento, e guarda quando ele foi dado
-  escutaOk: false, escutaEm: null, escutaVersao: "", transcricao: "",
+  escutaOk: false, escutaEm: null, escutaVersao: "", naoGravouEm: null, transcricao: "",
   // N
   rodadas: [], rodadasExtra: 0, objecao: "",
   // T
@@ -5568,7 +5568,7 @@ function GestorNoAtendimento({ atendimentoId, abrirChat }) {
           : <div className="mt-1 text-[12px]"><ConversaResumida viva={viva} verTexto={verTexto} setVerTexto={setVerTexto} /></div>}
       </div>
       {viva ? <div>{titulo("Ouvir a mesa")}<div className="mt-1">{viva.escuta_ok ? <OuvirAMesa viva={viva} />
-        : <p className="text-[11px] leading-snug" style={{ color: C.mute }}>O cliente ainda não autorizou a escuta. O negociador liga em "Iniciar escuta", na Abordagem — sem o aceite, não há som nem texto.</p>}</div></div> : null}
+        : <p className="text-[11px] leading-snug" style={{ color: C.mute }}>O cliente ainda não autorizou a escuta. O negociador liga em "Gravar", na Abordagem — sem o aceite, não há som nem texto.</p>}</div></div> : null}
       <div>
         {titulo("Revisão")}
         <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={4} placeholder="O retorno para o negociador sobre este atendimento"
@@ -5671,7 +5671,7 @@ function ResumoAtendimento({ f, cliente, statusAtual, voltaEm, fotos, irParaCamp
   );
 }
 
-function VaaptyAponte({ perfil, atendimento, aoVoltar }) {
+function VaaptyAponte({ perfil, atendimento, aoVoltar, aoAbrirOutro }) {
   // Cada atendimento tem o seu canto no aparelho. Sem isto, abrir o
   // segundo carro sobrescreveria a ficha do primeiro.
   const aid = (atendimento && atendimento.id) || "solto";
@@ -5862,6 +5862,24 @@ function VaaptyAponte({ perfil, atendimento, aoVoltar }) {
             // mandaria de novo a ficha velha.
             fRef.current = mesclarFicha(fRef.current || VAZIO, daFicha);
           }
+          /* A RECUPERAÇÃO TRAZ O CARRO DO ATENDIMENTO ANTERIOR (0194, o Marcos pelo suporte: "exportar dados do
+           * mesmo cliente do mês passado"). Só o que está vazio aqui, como sempre (`mesclarFicha`). O envio ao
+           * Shinkai NÃO vem: aquele foi do atendimento antigo, e este precisa do dele para o Lançamento valer.
+           * O id do veículo antigo não é adotado — este atendimento ganha a própria linha ao gravar — e fica
+           * guardado só para trazer as fotos depois. */
+          if (atendimento.recuperacao_de) {
+            const vAnt = await veiculoDoAtendimento(atendimento.recuperacao_de);
+            const doAnt = fichaDoVeiculo(vAnt);
+            if (doAnt) {
+              delete doAnt.shinkaiEm; delete doAnt.shinkaiStatus; delete doAnt.shinkaiUrl;
+              if (vAnt && vAnt.id) veicAntigoRef.current = vAnt.id;
+              if (!vBanco) {
+                fRef.current = mesclarFicha(fRef.current || VAZIO, doAnt);
+                setF((x) => mesclarFicha(x, doAnt));
+                window.storage.set(CH_AT, JSON.stringify(fRef.current)).catch(() => {});
+              }
+            }
+          }
         } catch (e) {}
       }
 
@@ -5935,7 +5953,34 @@ function VaaptyAponte({ perfil, atendimento, aoVoltar }) {
 
   // Uma escuta por atendimento, e não por etapa: aqui em cima ela
   // sobrevive à troca de passo. Ver o comentário do useEscuta.
-  const escuta = useEscuta(f, set);
+  const escuta = useEscuta(f, set, atendimento);
+  // A pergunta "gravar ou não" (0194): uma vez por abertura, depois de a ficha carregar, só em atendimento que
+  // não foi encerrado e só para quem conduz (o gerente olhando o atendimento de outro não é perguntado).
+  const [perguntaGravar, setPerguntaGravar] = useState(false);
+  const perguntouRef = useRef(false);
+  useEffect(() => {
+    if (!pronto || perguntouRef.current || !atendimento || !atendimento.id) return;
+    perguntouRef.current = true;
+    const alheio = atendimento.negociador_id && perfil && perfil.id && atendimento.negociador_id !== perfil.id;
+    if (!atendimento.atendimento_fim_em && !alheio) setPerguntaGravar(true);
+  }, [pronto]);
+  // O atendimento de OUTRO MÊS (0194): o retorno do cliente é um atendimento novo, de Recuperação.
+  const outroMes = !!(atendimento && atendimento.data && String(atendimento.data).slice(0, 7) !== hojeEmSP().slice(0, 7)
+    && !["fechado", "consignado"].includes(atendimento.status));
+  const [abrindoRec, setAbrindoRec] = useState(false);
+  const [erroRec, setErroRec] = useState("");
+  const abrirRecuperacaoDaqui = async () => {
+    setAbrindoRec(true); setErroRec("");
+    try {
+      const r = await fetchAut("/api/atendimento?recurso=recuperar", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ atendimento_id: atendimento.id, negociador_id: perfil && perfil.papel === "negociador" ? perfil.id : undefined,
+          negociador_nome: perfil && perfil.papel === "negociador" ? (atendimento.negociador_nome || perfil.nome) : undefined }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.atendimento) throw new Error(d.erro || "Não consegui abrir a recuperação.");
+      if (aoAbrirOutro) aoAbrirOutro(d.atendimento);
+    } catch (e) { setErroRec(e.message); }
+    setAbrindoRec(false);
+  };
   // fotosRef é a versão autoritativa: o upload é assíncrono e não pode
   // ler estado velho de dentro de uma closure.
   const aplicar = (fn) => { const n = fn(fotosRef.current); fotosRef.current = n; setFotos(n); };
@@ -6735,6 +6780,29 @@ function VaaptyAponte({ perfil, atendimento, aoVoltar }) {
    * O que ainda não subiu daqui continua na lista — a lista do
    * servidor é a verdade só para o que já é do servidor.
    */
+  /* AS FOTOS DO ATENDIMENTO ANTERIOR (0194): quando a ficha da recuperação ganha a linha dela, as fotos do
+   * mesmo carro vêm copiadas no servidor (doze por chamada). Uma vez por atendimento e por aparelho — foto
+   * apagada aqui de propósito não volta na abertura seguinte. A lista se relê sozinha em 15 s. */
+  const veicAntigoRef = useRef(null);
+  useEffect(() => {
+    if (!veiculoId || !pronto || !veicAntigoRef.current || veicAntigoRef.current === veiculoId) return;
+    const CH = `vaapty:fotos-rec:${aid}`;
+    let vivo = true;
+    (async () => {
+      try { const r = await window.storage.get(CH); if (r && r.value) return; } catch (e) {}
+      for (let i = 0; i < 4 && vivo; i++) {
+        try {
+          const r = await fetchAut("/api/foto", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ veiculo_id: veiculoId, copiar_de: veicAntigoRef.current }) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) break;
+          if (!d.faltam || !d.copiadas) { window.storage.set(CH, "1").catch(() => {}); break; }
+        } catch (e) { break; }
+      }
+    })();
+    return () => { vivo = false; };
+  }, [veiculoId, pronto]);
+
   useEffect(() => {
     if (!veiculoId || !pronto) return;
     let vivo = true;
@@ -7090,6 +7158,15 @@ function VaaptyAponte({ perfil, atendimento, aoVoltar }) {
         {erroStatus && <p className="w-full text-[11px]" style={{ color: "#FFC9B4" }}>{erroStatus}</p>}
       </header>
       <BarraEscuta escuta={escuta} />
+      {perguntaGravar && !escuta.ouvindo && <PerguntaGravar escuta={escuta} f={f} setVarios={setVarios} aoFechar={() => setPerguntaGravar(false)} />}
+      {outroMes && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-[12.5px]" style={{ background: AMARELO.fundo, borderBottom: `1px solid ${AMARELO.borda}`, color: AMARELO.texto }}>
+          <span className="min-w-0 flex-1"><b>Este atendimento é de {diaBR(atendimento.data)}, outro mês.</b> Se o cliente voltou hoje, o retorno é um atendimento novo (Recuperação): o que for preenchido aqui fica no mês passado. O novo já abre com os dados do cliente, a ficha e as fotos do carro.</span>
+          <button disabled={abrindoRec} onClick={abrirRecuperacaoDaqui} className="rounded-md px-3 py-1.5 text-[12.5px] font-semibold text-white" style={{ background: C.roxo }}>
+            {abrindoRec ? "Abrindo…" : "O cliente voltou hoje — abrir a Recuperação"}</button>
+          {erroRec && <span className="w-full" style={{ color: C.laranja }}>{erroRec}</span>}
+        </div>
+      )}
       {/* Ouvida ao vivo pelo gestor (0052). Fica ao lado da tarja do
           microfone porque é a mesma classe de informação: o que está
           saindo desta sala agora. */}
@@ -9137,9 +9214,47 @@ const sinaisDe = (texto) => {
  * mostram o que ele já está fazendo. **Quem voltar a declarar isto
  * dentro de uma etapa reintroduz o corte.**
  */
-function useEscuta(f, set) {
+/* O nome deste aparelho (na verdade, desta ABA) para a trava da gravação: fica na sessão da aba, então
+ * recarregar a página mantém a trava e outra aba é outro "aparelho". */
+const aparelhoDaAba = () => {
+  try {
+    let v = sessionStorage.getItem("vaapty:aparelho");
+    if (!v) { v = `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`; sessionStorage.setItem("vaapty:aparelho", v); }
+    return v;
+  } catch (e) { return (window.__vpAparelho = window.__vpAparelho || `m-${Math.random().toString(36).slice(2, 11)}`); }
+};
+const travaGravacao = async (acao, atendimento, extra) => {
+  const r = await fetchAut("/api/atendimento?recurso=gravacao", { method: "POST", keepalive: acao === "soltar",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ acao, aparelho: aparelhoDaAba(), atendimento_id: atendimento && atendimento.id, cliente: atendimento && atendimento.cliente_nome, ...(extra || {}) }) });
+  const d = await r.json().catch(() => ({}));
+  return { status: r.status, ...d };
+};
+
+function useEscuta(f, set, atendimento) {
   const Rec = (typeof window !== "undefined") &&
     (window.SpeechRecognition || window.webkitSpeechRecognition);
+  /* UMA GRAVAÇÃO POR USUÁRIO (0194, 03/12/2026, o Derek: "se já tiver gravando em um dispositivo não grava no
+   * outro… somente grava de uma negociação por vez de cada usuário"). `outra` é a gravação viva desta pessoa em
+   * outro aparelho, aba ou atendimento — com ela, este não grava. O microfone abre NO TOQUE (o iPhone exige o
+   * gesto) e a trava é pedida junto: se o servidor disser que já há outra, este para na hora. Falha de rede na
+   * trava não impede de gravar — perder a conversa é pior que gravar em dobro. */
+  const [outra, setOutra] = useState(null);
+  const atRef = useRef(atendimento);
+  atRef.current = atendimento;
+  const temAt = !!(atendimento && atendimento.id);
+  const dizOutra = (o) => (o && o.mesmo_atendimento ? "Você já está gravando este atendimento em outro aparelho ou aba. Pare lá para gravar aqui."
+    : `Você já está gravando ${o && o.cliente ? `o atendimento de ${o.cliente}` : "outro atendimento"}. Pare lá para gravar aqui.`);
+  useEffect(() => {
+    if (!temAt) return;
+    let vivo = true;
+    fetchAut("/api/atendimento?recurso=gravacao").then((r) => r.json()).then((d) => {
+      if (!vivo || !d || !d.ativa) return;
+      const minha = d.ativa.aparelho === aparelhoDaAba() && d.ativa.atendimento_id === atendimento.id;
+      if (!minha) setOutra({ cliente: d.ativa.cliente, mesmo_atendimento: d.ativa.atendimento_id === atendimento.id });
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [temAt && atendimento.id]);
 
   const [ouvindo, setOuvindo] = useState(false);
   const [parcial, setParcial] = useState("");
@@ -9210,33 +9325,61 @@ function useEscuta(f, set) {
   // `aceitoAgora`: o aceite e o ligar são o MESMO toque desde
   // 24/10/2026, e o `f` desta closure ainda não viu o aceite que
   // acabou de ser gravado no mesmo clique.
+  const parar = () => {
+    ligadoRef.current = false;
+    setParcial(""); setDesde(null);
+    if (recRef.current) { try { recRef.current.stop(); } catch (e) {} }
+    setOuvindo(false);
+  };
   const ligar = (aceitoAgora) => {
     if (!Rec || (!f.escutaOk && aceitoAgora !== true) || ligadoRef.current) return;
     setErro("");
     ligadoRef.current = true;
     recRef.current = criar();
     try { recRef.current.start(); setOuvindo(true); setDesde(Date.now()); }
-    catch (e) { setErro("Não consegui abrir o microfone."); ligadoRef.current = false; }
+    catch (e) { setErro("Não consegui abrir o microfone."); ligadoRef.current = false; return; }
+    if (atRef.current && atRef.current.id) {
+      travaGravacao("pegar", atRef.current).then((d) => {
+        if (d.status === 409 && d.outra) { parar(); setOutra(d.outra); setErro(dizOutra(d.outra)); }
+        else setOutra(null);
+      }).catch(() => {});
+    }
   };
 
   const desligar = () => {
-    ligadoRef.current = false;
-    setParcial(""); setDesde(null);
-    if (recRef.current) { try { recRef.current.stop(); } catch (e) {} }
-    setOuvindo(false);
+    const estava = ligadoRef.current;
+    parar();
+    if (estava && atRef.current && atRef.current.id) travaGravacao("soltar", atRef.current).catch(() => {});
   };
+
+  // O batimento da trava: enquanto grava, de 25 em 25 s. Se o servidor disser que a gravação passou a ser de
+  // outro aparelho, este para.
+  useEffect(() => {
+    if (!ouvindo || !temAt) return;
+    const t = setInterval(() => {
+      travaGravacao("bater", atRef.current).then((d) => {
+        if (d.perdeu && d.outra) { parar(); setOutra(d.outra); setErro(dizOutra(d.outra)); }
+        else if (d.perdeu) travaGravacao("pegar", atRef.current).catch(() => {});
+      }).catch(() => {});
+    }, 25000);
+    const aoSair = () => { travaGravacao("soltar", atRef.current).catch(() => {}); };
+    window.addEventListener("pagehide", aoSair);
+    return () => { clearInterval(t); window.removeEventListener("pagehide", aoSair); };
+  }, [ouvindo, temAt]);
 
   // Sair do atendimento com o microfone aberto seria escuta sem
   // ninguém olhando. Aqui o desmonte é o fim do atendimento, não a
   // troca de etapa — que é exatamente a diferença.
   useEffect(() => () => {
+    const estava = ligadoRef.current;
     ligadoRef.current = false;
     if (recRef.current) { try { recRef.current.stop(); } catch (e) {} }
+    if (estava && atRef.current && atRef.current.id) travaGravacao("soltar", atRef.current).catch(() => {});
   }, []);
 
   const limpar = () => { textoRef.current = ""; set("transcricao", ""); setParcial(""); };
 
-  return { Rec, ouvindo, parcial, erro, desde, ligar, desligar, limpar };
+  return { Rec, ouvindo, parcial, erro, desde, ligar, desligar, limpar, outra };
 }
 
 /**
@@ -9285,6 +9428,52 @@ const CONSENTIMENTO_ESCUTA =
  */
 const CONSENTIMENTO_VERSAO = "2026-09-16";
 
+/* GRAVAR OU NÃO, PERGUNTADO AO ABRIR (0194, 03/12/2026, o Derek: "meus negociadores estão esquecendo de apertar
+ * o botão… colocar um lembrete sempre que abrir o atendimento se quer GRAVAR ou NÃO"). A ordem do parecer não
+ * muda (decisão 17): o texto do aceite está na janela, e é o "cliente autorizou" que grava o aceite e abre o
+ * microfone, no mesmo toque. "Não gravar" fica anotado na ficha com a hora — esquecer deixou de ser possível, e
+ * escolher não gravar passa a ser uma escolha. Não pergunta em atendimento encerrado, nem a quem só está olhando
+ * o atendimento de outro. */
+function PerguntaGravar({ escuta, f, setVarios, aoFechar }) {
+  const { Rec, ligar, outra } = escuta;
+  if (!Rec) return null;
+  const gravar = () => {
+    if (!f.escutaOk) setVarios({ escutaOk: true, escutaEm: new Date().toISOString(), escutaVersao: CONSENTIMENTO_VERSAO, naoGravouEm: null });
+    ligar(true); aoFechar();
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center" style={{ background: "rgba(20,10,30,0.55)" }}
+      onClick={(e) => { if (e.target === e.currentTarget) { /* escolher é obrigatório: o fundo não fecha */ e.preventDefault(); } }}>
+      <div className="w-full max-w-[440px] rounded-2xl p-4" style={{ background: C.paper }}>
+        <div className="text-[17px]" style={{ fontFamily: F.disp, fontWeight: 800, color: C.ink }}>🎙 Gravar esta conversa?</div>
+        {outra ? (
+          <>
+            <p className="mt-2 text-[13.5px] leading-snug" style={{ color: C.laranja }}>
+              {outra.mesmo_atendimento ? "Este atendimento já está sendo gravado por você em outro aparelho ou aba."
+                : `Você já está gravando ${outra.cliente ? `o atendimento de ${outra.cliente}` : "outro atendimento"}.`} Só grava um por vez: pare lá para gravar aqui.
+            </p>
+            <button onClick={aoFechar} className="mt-3 w-full rounded-lg px-4 py-2.5 text-[14px] font-semibold text-white" style={{ background: C.roxo }}>Entendi</button>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 rounded-md px-2.5 py-2 text-[12.5px] leading-snug" style={{ background: "#FBF7FD", border: `1px solid ${C.line}`, color: C.mute }}>
+              {f.escutaOk ? "O cliente já autorizou neste atendimento. Continuar gravando?" : CONSENTIMENTO_ESCUTA}
+            </p>
+            <div className="mt-3 grid gap-2">
+              <button onClick={gravar} className="rounded-lg px-4 py-3 text-[15px] font-semibold text-white" style={{ background: C.roxo }}>
+                {f.escutaOk ? "Gravar" : "Gravar (cliente autorizou)"}
+              </button>
+              <button onClick={() => { setVarios({ naoGravouEm: new Date().toISOString() }); aoFechar(); }}
+                className="rounded-lg border px-4 py-2.5 text-[14px]" style={{ borderColor: C.line, color: C.ink }}>Não gravar</button>
+            </div>
+            <p className="mt-2 text-[11.5px]" style={{ color: C.mute }}>Dá para ligar depois no botão "Gravar", na Abordagem. Ao sair do atendimento a gravação para sozinha.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** O aceite e o microfone. Fica na Abordagem: é onde se pede. */
 function EscutaControle({ escuta, f, setVarios, compacto }) {
   const { Rec, ouvindo, erro, ligar, desligar } = escuta;
@@ -9310,8 +9499,8 @@ function EscutaControle({ escuta, f, setVarios, compacto }) {
         <button onClick={ouvindo ? desligar : f.escutaOk ? aceitarELigar : () => setLendo((x) => !x)}
           className="h-[38px] w-full whitespace-nowrap rounded-md px-3 text-[12.5px] font-semibold"
           style={{ background: ouvindo ? C.laranja : C.roxo, color: "#fff" }}
-          title={f.escutaOk && f.escutaEm ? `autorizado em ${new Date(f.escutaEm).toLocaleString("pt-BR")}` : "Escutar a conversa (pede a autorização do cliente)"}>
-          {ouvindo ? "● Ouvindo · parar" : f.escutaOk ? "🎙 Retomar escuta" : "🎙 Escutar"}
+          title={f.escutaOk && f.escutaEm ? `autorizado em ${new Date(f.escutaEm).toLocaleString("pt-BR")}` : "Gravar a conversa (pede a autorização do cliente)"}>
+          {ouvindo ? "● Gravando · parar" : f.escutaOk ? "🎙 Retomar gravação" : "🎙 Gravar"}
         </button>
       ) : <span className="text-[11px]" style={{ color: C.laranja }}>sem reconhecimento de voz neste navegador</span>}
       {f.escutaOk && !ouvindo && <button onClick={retirar} className="mt-0.5 block text-[10.5px] underline" style={{ color: C.mute }}>cliente retirou</button>}
@@ -9319,7 +9508,7 @@ function EscutaControle({ escuta, f, setVarios, compacto }) {
         <div className="absolute right-0 top-[42px] z-30 w-[340px] rounded-lg p-3 text-[12px] leading-snug shadow-lg" style={{ background: C.paper, border: `1px solid ${C.roxo}` }}>
           <p style={{ color: C.ink }}>{CONSENTIMENTO_ESCUTA}</p>
           <div className="mt-2 flex items-center gap-2">
-            <button onClick={() => { setLendo(false); aceitarELigar(); }} className="rounded-md px-3 py-1.5 text-[12px] font-semibold text-white" style={{ background: C.roxo }}>Cliente autorizou — iniciar</button>
+            <button onClick={() => { setLendo(false); aceitarELigar(); }} className="rounded-md px-3 py-1.5 text-[12px] font-semibold text-white" style={{ background: C.roxo }}>Cliente autorizou — gravar</button>
             <button onClick={() => setLendo(false)} className="text-[12px]" style={{ color: C.mute }}>cancelar</button>
           </div>
         </div>
@@ -9338,7 +9527,7 @@ function EscutaControle({ escuta, f, setVarios, compacto }) {
           <button onClick={ouvindo ? desligar : aceitarELigar}
             className="shrink-0 rounded-md px-4 py-2.5 text-[13px] font-semibold lg:w-[230px]"
             style={{ background: ouvindo ? C.laranja : C.roxo, color: "#fff" }}>
-            {ouvindo ? "● Ouvindo — parar" : f.escutaOk ? "Retomar a escuta" : "Iniciar escuta (cliente autorizou)"}
+            {ouvindo ? "● Gravando — parar" : f.escutaOk ? "Retomar a gravação" : "Gravar (cliente autorizou)"}
           </button>
         )}
       </div>
@@ -9424,7 +9613,7 @@ function BarraEscuta({ escuta }) {
     <div className="flex items-center justify-between gap-3 px-4 py-1.5"
       style={{ background: C.laranja, color: "#fff" }}>
       <span className="text-[11px] font-semibold">
-        ● Escutando · {String(Math.floor(seg / 60)).padStart(2, "0")}:{String(seg % 60).padStart(2, "0")}
+        ● Gravando · {String(Math.floor(seg / 60)).padStart(2, "0")}:{String(seg % 60).padStart(2, "0")}
       </span>
       <button onClick={desligar} className="text-[11px] underline">parar</button>
     </div>
@@ -33232,6 +33421,44 @@ function PrecoParticular({ c, podeMudar, aoMudar }) {
   );
 }
 
+/* A FICHA TÉCNICA NO CARTÃO (0194, 03/12/2026, o Cristiano pelo suporte e o Derek: "a vitrine está sem informações
+ * importantes, como se o carro tem leilão"). O que o vendedor precisa dizer ao cliente: leilão/sinistro e GNV sempre
+ * à vista; opcionais, pneus, gastos, pontos fortes e ressalvas atrás do "ficha técnica". As observações internas
+ * não vêm (decisão 2). Carro sem ficha (importado da planilha) diz isso em vez de parecer "sem leilão". */
+function FichaTecnicaPart({ c }) {
+  const [aberta, setAberta] = useState(false);
+  const pneus = (c.pneus || []).map(pneuDoBanco);
+  const temPneu = pneus.some(Boolean);
+  const ops = (c.opcionais || []).filter((o) => o !== "Básico");
+  const lista = (x) => (Array.isArray(x) ? x : []).filter(Boolean);
+  const semFicha = !c.veiculo_id || (!temPneu && !ops.length && !c.gastos && !c.cambio);
+  const linha = (r, v) => (v ? <div><span style={{ color: C.mute }}>{r}: </span>{v}</div> : null);
+  return (
+    <div className="text-[12px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {semFicha ? <span style={{ color: C.laranja }}>ficha do carro incompleta</span>
+          : <span className="rounded px-1.5 py-0.5 font-semibold" style={c.leilao ? { background: "#FDECEC", color: "#B91C1C" } : { background: "#E6F4EC", color: C.verde }}>
+              {c.leilao ? "Tem leilão / sinistro" : "Sem leilão / sinistro"}</span>}
+        {c.gnv && <span className="rounded px-1.5 py-0.5 font-semibold" style={{ background: AMARELO.fundo, color: AMARELO.texto }}>GNV</span>}
+        <button onClick={() => setAberta((x) => !x)} className="font-semibold underline" style={{ color: C.roxo }}>{aberta ? "fechar ficha" : "ficha técnica"}</button>
+      </div>
+      {aberta && (
+        <div className="mt-1.5 grid gap-1 rounded-lg p-2 leading-snug" style={{ background: C.bg }}>
+          {linha("Combustível", c.combustivel)}
+          {linha("Opcionais", ops.join(", "))}
+          {temPneu && linha("Pneus", `diant. esq. ${pneus[0] || "—"} · diant. dir. ${pneus[1] || "—"} · tras. esq. ${pneus[2] || "—"} · tras. dir. ${pneus[3] || "—"}`)}
+          {linha("Gastos", c.gastos)}
+          {linha("Pontos fortes", lista(c.positivos).join(" · "))}
+          {linha("Ressalvas", lista(c.ressalvas).join(" · "))}
+          {linha("Lataria", c.lataria)}
+          {linha("Mecânica", c.mecanica)}
+          {semFicha && <div style={{ color: C.mute }}>Este carro entrou sem a ficha preenchida. Confira leilão, pneus e opcionais no carro antes de oferecer.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
   const [fotos, setFotos] = useState(null);
   const [copiado, setCopiado] = useState(false);
@@ -33251,6 +33478,7 @@ function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
           : <span className="text-[12px]" style={{ color: C.mute }}>sem foto</span>}
         <span className="absolute left-2 top-2 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{ background: fundo, color: cor }}>{o}</span>
         {capa && capa.fotos > 1 && <span className="absolute bottom-2 right-2 rounded px-1.5 py-0.5 text-[11px]" style={{ background: "rgba(0,0,0,0.55)", color: "#fff" }}>{capa.fotos} fotos</span>}
+        {c.leilao && <span className="absolute right-2 top-2 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{ background: "#B91C1C", color: "#fff" }}>LEILÃO / SINISTRO</span>}
       </button>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <div className="text-[14px] font-bold leading-snug">{c.carro || "—"} {anoPart(c) && <span className="font-normal" style={{ color: C.mute }}>{anoPart(c)}</span>}</div>
@@ -33260,6 +33488,7 @@ function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
           FIPE {brl(c.fipe)}{c.preco != null && c.fipe ? ` · ${c.preco >= c.fipe ? "+" : ""}${(((c.preco - c.fipe) / c.fipe) * 100).toFixed(1).replace(".", ",")}% da FIPE` : ""}
           {eu.gerente && c.preco_lojista != null && <> · lojista {brl(c.preco_lojista)}</>}
         </div>
+        <FichaTecnicaPart c={c} />
         {c.origem === "consignado" && c.consignado_ate && <div className="text-[11.5px]" style={{ color: "#1D5FA8" }}>consignado até {String(c.consignado_ate).split("-").reverse().join("/")}</div>}
         {c.estado && c.estado !== "aprovado" && <div className="text-[11.5px] font-semibold" style={{ color: C.laranja }}>{c.estado === "pendente" ? "aguardando aprovação" : c.estado}</div>}
         <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
@@ -39474,7 +39703,7 @@ function App() {
       <>
         <RedeDeErro onde={`atendimento ${aberto.id}`} chave={aberto.id}>
           <VaaptyAponte key={aberto.id} perfil={perfil} atendimento={aberto}
-            aoVoltar={() => setAberto(null)}
+            aoVoltar={() => setAberto(null)} aoAbrirOutro={(a) => setAberto(a)}
             aoRecarregar={async () => { try { setAberto(await lerAtendimento(aberto.id)); } catch (e) {} }} />
         </RedeDeErro>
         {avisosFila}

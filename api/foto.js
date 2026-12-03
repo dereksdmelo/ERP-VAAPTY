@@ -2125,6 +2125,42 @@ module.exports = async function handler(req, res) {
       const vid = String(corpo.veiculo_id || "");
       if (!RX_UUID.test(vid)) return res.status(400).json({ erro: "veiculo_id inválido." });
 
+      /* AS FOTOS DO ATENDIMENTO ANTERIOR (0194, 03/12/2026): na recuperação de outro mês o carro é o mesmo, e o
+       * Marcos subiu as 15 fotos do Kwid de novo. `copiar_de` é o veículo do atendimento antigo: cada foto dele
+       * que este ainda não tem (pelo hash) é copiada DENTRO do bucket para um arquivo próprio — apagar num
+       * atendimento não pode apagar no outro. As duas linhas são lidas com o token de quem pede antes de a chave
+       * tocar o Storage (decisão 9), e só entre veículos da MESMA placa. Doze por chamada; a tela repete. */
+      if (corpo.copiar_de) {
+        const de = String(corpo.copiar_de);
+        if (!RX_UUID.test(de) || de === vid) return res.status(400).json({ erro: "copiar_de inválido." });
+        const vs = await banco(`${REST("veiculo")}?select=id,placa&id=in.(${vid},${de})`, { headers: cabecalhos(tok) }) || [];
+        const novoV = vs.find((v) => v.id === vid), velhoV = vs.find((v) => v.id === de);
+        const lp = (x) => String(x || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+        if (!novoV || !velhoV) return res.status(404).json({ erro: "Veículo não encontrado." });
+        if (!lp(novoV.placa) || lp(novoV.placa) !== lp(velhoV.placa)) return res.status(409).json({ erro: "As fotos só passam entre fichas da mesma placa." });
+        const [antigas, atuais] = await Promise.all([
+          banco(`${REST("foto")}?select=caminho,ordem,largura,altura,bytes,hash&veiculo_id=eq.${de}&order=ordem.asc&limit=60`, { headers: cabecalhos(tok) }),
+          banco(`${REST("foto")}?select=hash,ordem&veiculo_id=eq.${vid}&limit=200`, { headers: cabecalhos(tok) }),
+        ]);
+        const tenho = new Set((atuais || []).map((x) => x.hash).filter(Boolean));
+        let prox = (atuais || []).reduce((m, x) => Math.max(m, Number(x.ordem) || 0), -1) + 1;
+        const faltam = (antigas || []).filter((x) => x.caminho && !(x.hash && tenho.has(x.hash)));
+        let copiadas = 0, falhas = 0;
+        for (const x of faltam.slice(0, 12)) {
+          const destino = `${lp(novoV.placa)}/${Date.now()}-${sufixo()}.jpg`;
+          try {
+            await arquivos(`${STORAGE()}/object/copy`, { method: "POST", headers: jsonArquivo(),
+              body: JSON.stringify({ bucketId: BUCKET, sourceKey: x.caminho, destinationKey: destino }) });
+            try {
+              await banco(REST("foto"), { method: "POST", headers: json(tok),
+                body: JSON.stringify({ veiculo_id: vid, caminho: destino, ordem: prox, largura: x.largura, altura: x.altura, bytes: x.bytes, ...(x.hash ? { hash: x.hash } : {}) }) });
+              prox += 1; copiadas += 1;
+            } catch (e) { await apagarArquivo(destino); falhas += 1; }
+          } catch (e) { falhas += 1; }
+        }
+        return res.status(200).json({ ok: true, copiadas, falhas, faltam: Math.max(0, faltam.length - copiadas - falhas) });
+      }
+
       const imagem = decodificar(corpo.imagem_base64);
       if (!imagem) return res.status(400).json({ erro: "Imagem vazia ou não é JPEG." });
       if (imagem.length > MAX_BYTES) return res.status(413).json({ erro: "Imagem grande demais." });

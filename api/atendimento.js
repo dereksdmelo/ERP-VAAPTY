@@ -2326,12 +2326,31 @@ async function leads(req, res, tok) {
       /* O lead de uma visita de RECUPERAÇÃO já nasce ligado ao atendimento que existe. Devolver
          "já existia" sem mudar o status deixava o cartão em AGENDADO para sempre — a visita
          nunca contava como "veio" (varredura de 08/11/2026). */
-      if (atual.status !== "compareceu") {
+      /* DE OUTRO MÊS (0194): o atendimento antigo não é reaberto — nasce o de Recuperação, e o lead passa a
+         apontar para ele (é o que conta a visita). Do MESMO mês, o antigo reabre como "o cliente voltou" (0154),
+         para a fila ver o negociador ocupado. */
+      const jaVeio = atual.status === "compareceu";
+      let alvo = atual.atendimento_id, novoAt = null, extra = {};
+      if (!jaVeio) {
+        const corpoR = await lerCorpo(req) || {};
+        const mR = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(String(corpoR.chegada || ""));
         try {
-          await banco(`${base}?id=eq.${id}`, { method: "PATCH", headers: json(tok), body: JSON.stringify({ status: "compareceu" }) });
+          const r = await abrirRecuperacao(req, tok, atual.atendimento_id, {
+            cliente_nome: corpoR.cliente_nome, carro: corpoR.carro, fila: corpoR.fila,
+            negociador_id: corpoR.negociador_id, negociador_nome: corpoR.negociador_nome || atual.negociador_nome,
+            chegada_em: mR ? `${mR[1]}T${mR[2]}:00-03:00` : null });
+          if (r.atendimento) { alvo = r.atendimento.id; novoAt = r.atendimento; extra = { aviso: r.aviso, fila: r.fila }; }
+          else if (r.mesmoMes && String(r.antigo.data) !== hojeAqui() && r.antigo.status !== "cliente_na_loja") {
+            await banco(`${REST("atendimento")}?id=eq.${atual.atendimento_id}`, { method: "PATCH", headers: json(tok),
+              body: JSON.stringify({ status: "cliente_na_loja", atendimento_fim_em: null, voltou_em: new Date().toISOString() }) }).catch(() => {});
+          }
+        } catch (e) { /* sem o novo, vale o de antes: a visita ainda conta */ }
+        try {
+          await banco(`${base}?id=eq.${id}`, { method: "PATCH", headers: json(tok),
+            body: JSON.stringify(alvo !== atual.atendimento_id ? { status: "compareceu", atendimento_id: alvo } : { status: "compareceu" }) });
         } catch (e) {}
       }
-      return res.status(200).json({ ok: true, atendimento_id: atual.atendimento_id, ja_existia: true });
+      return res.status(200).json({ ok: true, atendimento_id: alvo, atendimento: novoAt, ja_existia: !novoAt, ...extra });
     }
 
     // O atendimento nasce com o que a pré-venda já perguntou ao
@@ -2624,6 +2643,82 @@ async function indicacoes(req, res, tok) {
  * cliente autorizou a transcrição e não autorizou ninguém ouvir a
  * sala.
  */
+/* A RECUPERAÇÃO DE OUTRO MÊS (0194, 03/12/2026). O Marcos atendeu a Natallina (Kwid) em 23/11; ela voltou em 03/12
+ * com a visita de recuperação marcada, o "Chegou" abriu o atendimento de novembro, ele preencheu carro e fotos lá, e
+ * o atendimento de dezembro ficou vazio — precisou refazer tudo. A regra do Derek (decisão 67) já dizia: de um mês
+ * para o outro, o retorno é atendimento NOVO, origem Recuperação. Aqui ela vale também para o "Chegou" e para quem
+ * abre o atendimento antigo: nasce o novo, com o cliente e o que se sabia, apontando para o antigo
+ * (`recuperacao_de`) — é por aí que a tela traz a ficha e as fotos do carro. Uma vez por dia: chamar de novo
+ * devolve o mesmo. */
+async function abrirRecuperacao(req, tok, antigoId, extra) {
+  const cab = { headers: cabecalhos(tok) };
+  const ant = (await banco(`${REST("atendimento")}?select=*&id=eq.${antigoId}`, cab) || [])[0];
+  if (!ant) { const e = new Error("Atendimento não encontrado."); e.status = 404; throw e; }
+  const hoje = hojeAqui();
+  if (String(ant.data).slice(0, 7) === hoje.slice(0, 7)) return { mesmoMes: true, antigo: ant };
+  const ja = (await banco(`${REST("atendimento")}?select=*&recuperacao_de=eq.${antigoId}&data=eq.${hoje}&order=criado_em.desc&limit=1`, cab).catch(() => []) || [])[0];
+  if (ja) return { atendimento: ja, ja_existia: true };
+  const x = extra || {};
+  const diaAnt = String(ant.data).split("-").reverse().slice(0, 2).join("/");
+  const novo = {
+    data: hoje, chegada_em: x.chegada_em || new Date().toISOString(),
+    cliente_nome: texto(x.cliente_nome) || ant.cliente_nome, cliente_telefone: ant.cliente_telefone,
+    cliente_cpf: ant.cliente_cpf, cliente_rg: ant.cliente_rg, cliente_endereco: ant.cliente_endereco,
+    carro_descricao: texto(x.carro) || ant.carro_descricao,
+    origem: "recuperacao", prospec: "RECUPERAÇÃO", status: "cliente_na_loja",
+    negociador_id: x.negociador_id !== undefined ? await idDePerfil(tok, x.negociador_id) : ant.negociador_id,
+    negociador_nome: texto(x.negociador_nome) || ant.negociador_nome,
+    pretensao: ant.pretensao,
+    observacoes: [`Recuperação do atendimento de ${diaAnt}.`, ant.observacoes].filter(Boolean).join("\n"),
+    recuperacao_de: antigoId,
+  };
+  ["cliente_email", "cliente_cidade", "cliente_uf", "cliente_bairro", "cliente_cep"].forEach((k) => { if (ant[k] != null) novo[k] = ant[k]; });
+  const criado = await banco(REST("atendimento"), { method: "POST", headers: json(tok, { Prefer: "return=representation" }), body: JSON.stringify(novo) });
+  const at = Array.isArray(criado) ? criado[0] : criado;
+  if (!at) { const e = new Error("O banco recusou a criação do atendimento."); e.status = 403; throw e; }
+  const aviso = await avisoDeChegada(req, tok, at).catch(() => null);
+  const fila = await registrarNaFila(tok, at, x.fila || "ja_atendendo").catch(() => null);
+  return { atendimento: at, aviso, fila };
+}
+
+/* UMA GRAVAÇÃO POR USUÁRIO (0194, o Derek: "se já tiver gravando em um dispositivo não grava no outro… somente
+ * grava de uma negociação por vez de cada usuário"). `gravacao_ativa` tem uma linha por pessoa. `pegar` recusa
+ * quando outro aparelho (ou outra aba) está com a linha viva; `bater` renova e diz se a perdeu; `soltar` apaga.
+ * Viva = batimento nos últimos 75 s: aparelho que fechou sem soltar libera sozinho. */
+async function gravacao(req, res, tok) {
+  const eu = donoDoToken(tok);
+  if (!eu) return res.status(401).json({ erro: "Sessão inválida." });
+  const R = `${URL_BASE}/rest/v1/gravacao_ativa`;
+  const viva = (l) => l && Date.now() - Date.parse(l.em) < 75000;
+  const ler = async () => (await banco(`${R}?select=*&perfil_id=eq.${eu}`, { headers: cabecalhos(tok) }) || [])[0] || null;
+  if (req.method === "GET") {
+    const l = await ler();
+    return res.status(200).json({ ativa: viva(l) ? { atendimento_id: l.atendimento_id, aparelho: l.aparelho, cliente: l.cliente, em: l.em } : null });
+  }
+  const c = await lerCorpo(req) || {};
+  const aparelho = String(c.aparelho || "").slice(0, 60);
+  const aid = String(c.atendimento_id || "");
+  const acao = String(c.acao || "");
+  if (!aparelho) return res.status(400).json({ erro: "aparelho?" });
+  if (acao === "soltar") {
+    await banco(`${R}?perfil_id=eq.${eu}&aparelho=eq.${encodeURIComponent(aparelho)}`, { method: "DELETE", headers: cabecalhos(tok) });
+    return res.status(200).json({ ok: true });
+  }
+  if (!RX_UUID.test(aid)) return res.status(400).json({ erro: "atendimento_id inválido." });
+  const l = await ler();
+  const minha = l && l.aparelho === aparelho && l.atendimento_id === aid;
+  if (viva(l) && !minha) {
+    return res.status(acao === "bater" ? 200 : 409).json({ ok: false, perdeu: true,
+      outra: { atendimento_id: l.atendimento_id, cliente: l.cliente, mesmo_atendimento: l.atendimento_id === aid, mesmo_aparelho: l.aparelho === aparelho } });
+  }
+  if (acao === "bater" && !minha) return res.status(200).json({ ok: false, perdeu: true });
+  const r = await banco(`${R}?on_conflict=perfil_id`, { method: "POST",
+    headers: json(tok, { Prefer: "resolution=merge-duplicates,return=representation" }),
+    body: JSON.stringify({ perfil_id: eu, atendimento_id: aid, aparelho, cliente: texto(c.cliente) || null, em: new Date().toISOString() }) });
+  if (!(Array.isArray(r) && r.length)) return res.status(403).json({ erro: "O banco recusou." });
+  return res.status(200).json({ ok: true });
+}
+
 async function escuta(req, res, tok) {
   const REST_E = `${URL_BASE}/rest/v1/escuta_sessao`;
 
@@ -4357,6 +4452,22 @@ module.exports = async function handler(req, res) {
   if (String(req.query.recurso || "") === "escuta") {
     try { return await escuta(req, res, tok); }
     catch (e) { return res.status(500).json({ erro: limpar(e.message) }); }
+  }
+
+  if (String(req.query.recurso || "") === "gravacao") {
+    try { return await gravacao(req, res, tok); }
+    catch (e) { return res.status(e.status || 502).json({ erro: limpar(e.message) }); }
+  }
+
+  if (String(req.query.recurso || "") === "recuperar" && req.method === "POST") {
+    try {
+      const c = await lerCorpo(req) || {};
+      const aid = String(c.atendimento_id || "");
+      if (!RX_UUID.test(aid)) return res.status(400).json({ erro: "atendimento_id inválido." });
+      const r = await abrirRecuperacao(req, tok, aid, { negociador_id: c.negociador_id, negociador_nome: c.negociador_nome });
+      if (r.mesmoMes) return res.status(409).json({ erro: "Este atendimento é deste mês: use \"O cliente voltou à loja hoje\"." });
+      return res.status(r.ja_existia ? 200 : 201).json({ ok: true, atendimento: comEmLoja(r.atendimento), ja_existia: !!r.ja_existia });
+    } catch (e) { return res.status(e.status || 502).json({ erro: limpar(e.message) }); }
   }
 
   if (String(req.query.recurso || "") === "viva") {

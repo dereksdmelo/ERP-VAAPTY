@@ -1446,6 +1446,16 @@ abre o microfone, e o rótulo é a declaração de quem aperta. O texto
 do aceite fica ao lado, para ser lido antes; "o cliente retirou a
 autorização" desfaz.
 
+**O botão chama GRAVAR, e o atendimento pergunta ao abrir (0194, 03/12/2026, o Derek: *"meus negociadores estão
+esquecendo de apertar o botão ESCUTAR… colocar um lembrete sempre que abrir o atendimento se quer GRAVAR ou NÃO"*).**
+`PerguntaGravar` abre uma vez por abertura, depois de a ficha carregar, com o texto do aceite: "Gravar (cliente
+autorizou)" grava o aceite e abre o microfone no mesmo toque (a ordem acima não muda); "Não gravar" fica na ficha
+(`naoGravouEm`). Não pergunta em atendimento encerrado nem a quem olha o atendimento de outro. O que se guarda continua
+sendo o TEXTO — a redação do aceite não mudou. **Uma gravação por usuário**: `gravacao_ativa` tem uma linha por pessoa
+(`?recurso=gravacao`: pegar, bater de 25 em 25 s, soltar; viva por 75 s). O "aparelho" é a aba (`aparelhoDaAba`, na
+sessão). O microfone abre no toque (o iPhone exige o gesto) e a trava é pedida junto: havendo outra viva, este para e
+diz onde está gravando. Falha de rede na trava não impede de gravar. Sair do atendimento para e solta.
+
 O aceite e o botão do microfone ficam na **Abordagem** — é onde se
 pede, e pedir no meio da negociação seria pedir na pior hora. Uma tarja
 laranja no alto, fora das etapas, mostra que está escutando e há quanto
@@ -4241,6 +4251,17 @@ de volta em "Cliente na loja" faz o mesmo. **Só dentro do mesmo mês** (o Derek
 a conversão de fechamentos do mês… a origem como RECUPERAÇÃO"*): de outro mês, o
 "Novo atendimento" oferece "Voltou — abrir como Recuperação" (atendimento novo,
 origem `recuperacao`, PROSPEC "RECUPERAÇÃO"), e o reabrir recusa.
+
+**A recuperação de outro mês nasce com o carro (0194, 03/12/2026).** O Marcos atendeu a Natallina (Kwid) em 23/11;
+ela voltou em 03/12 com a visita de recuperação marcada, o "Chegou" abriu o atendimento de novembro (o lead da
+recuperação é ligado a ele), a ficha e as 15 fotos foram para lá e o atendimento de dezembro ficou vazio. Agora
+`abrirRecuperacao` (`api/atendimento.js`) vale nos dois caminhos: o "Chegou" de um lead ligado a atendimento de OUTRO
+mês cria o atendimento novo (origem Recuperação, PROSPEC "RECUPERAÇÃO", cliente e observações do antigo,
+`recuperacao_de` apontando para ele) e passa o lead para o novo; do MESMO mês, reabre o antigo como "voltou". E quem
+abre um atendimento de outro mês (não fechado nem consignado) vê a tarja amarela com "O cliente voltou hoje — abrir a
+Recuperação" (`?recurso=recuperar`, uma vez por dia). O novo traz a ficha do carro do antigo (só o que está vazio; o
+envio ao Shinkai não vem) e as fotos, copiadas dentro do bucket para arquivos próprios (`copiar_de` no POST do
+`api/foto.js`, só entre fichas da mesma placa, doze por chamada).
 
 **O que libera é "encerrar atendimento", não o status (0106).** O
 Derek: o negociador fechou o carro, mudou o status sozinho e ficou livre
@@ -7298,6 +7319,12 @@ de lojista; carro do pátio sem preço aparece como **"preço a definir"**.
   dele.
 - **Ainda não existe**: a venda a particular fechada no ERP (comprador pessoa física, contrato próprio,
   rentabilidade), o acerto do consignado vendido (o dinheiro é do dono) e a comissão do vendedor no combinado.
+
+**A ficha técnica na vitrine (0194, 03/12/2026, o Cristiano pelo suporte e o Derek: *"sem informações importantes,
+como se o carro tem leilão"*).** `particular_vitrine()` passou a devolver leilão/sinistro, GNV, os quatro pneus, gastos,
+pontos fortes, ressalvas, lataria e mecânica (as observações internas continuam fora, decisão 2). O cartão mostra
+"Tem / Sem leilão / sinistro" sempre, e o resto atrás de "ficha técnica" (`FichaTecnicaPart`); carro sem ficha
+preenchida diz "ficha do carro incompleta" em vez de parecer sem leilão. A página pública do anúncio não mudou.
 
 **O CRM dos clientes particulares (0187, no mesmo dia, o Derek: *"um controle pra saber informações de cada cliente.
 se já passou ficha ou não. quais interesses deles, qual o momento do cliente. pesquisa do cliente… um perfil bem
