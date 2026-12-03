@@ -16077,6 +16077,8 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
   const [fMeio, setFMeio] = useState("");
   const [fProsp, setFProsp] = useState("");
   const [fPrej, setFPrej] = useState(false);
+  // O CONFERIDO (0195, 03/12/2026, a Amanda pelo suporte): uma marca por carro, e o filtro do que falta conferir.
+  const [fConf, setFConf] = useState("");
   const [ordem, setOrdem] = useState({ col: "", desc: false });
   // O cadastro de negociadores: quem não está nele (ex-negociador, nome
   // de planilha) só aparece no filtro do mês em que tem carro.
@@ -16101,6 +16103,8 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
     if (fMeio && e.meio_alcance !== fMeio) return false;
     if (fProsp && e.prospector !== fProsp) return false;
     if (fPrej && !(r.liquida < 0)) return false;
+    if (fConf === "nao" && e.rent_conferido_em) return false;
+    if (fConf === "sim" && !e.rent_conferido_em) return false;
     if (termosR.length) {
       const v = e.veiculo || { marca_modelo: e.descricao_carro };
       const alvo = semAcento([v.placa, String(v.placa || "").replace(/[^A-Za-z0-9]/g, ""), v.marca_modelo, v.ano_modelo,
@@ -16110,6 +16114,7 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
     return true;
   });
   const valorCol = {
+    conf: ({ e }) => (e.rent_conferido_em ? 1 : 0),
     compra: ({ e }) => String(e.entrou_em || ""), venda_dia: ({ e }) => String(e.vendido_em || ""), dias: ({ dias }) => (dias == null ? -1 : dias),
     carro: ({ e }) => String((e.veiculo && e.veiculo.marca_modelo) || e.descricao_carro || ""), placa: ({ e }) => String((e.veiculo && e.veiculo.placa) || ""),
     comprador: ({ e }) => String((e.comprador && e.comprador.nome) || ""), venda: ({ r }) => r.venda, cliente: ({ r }) => r.compra,
@@ -16125,8 +16130,9 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
         return ordem.desc ? -c : c;
       })
     : filtradas;
-  const filtrando = !!(termosR.length || fNeg || fSem || fMeio || fProsp || fPrej);
-  const limparFiltros = () => { setFBusca(""); setFNeg(""); setFSem(""); setFMeio(""); setFProsp(""); setFPrej(false); };
+  const filtrando = !!(termosR.length || fNeg || fSem || fMeio || fProsp || fPrej || fConf);
+  const limparFiltros = () => { setFBusca(""); setFNeg(""); setFSem(""); setFMeio(""); setFProsp(""); setFPrej(false); setFConf(""); };
+  const conferidos = todas.filter(({ e }) => e.rent_conferido_em).length;
 
   const total = linhas.reduce((t, { r }) => ({
     venda: t.venda + r.venda, compra: t.compra + r.compra, debitos: t.debitos + r.debitos,
@@ -16245,6 +16251,10 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
         <label className="flex items-center gap-1 text-[12.5px]" style={{ color: fPrej ? PLAN.perda : C.mute }}>
           <input type="checkbox" checked={fPrej} onChange={(ev) => setFPrej(ev.target.checked)} /> só prejuízo
         </label>
+        {sel(fConf, setFConf, "conferidos e não", ["nao", "sim"], (k) => (k === "nao" ? "falta conferir" : "já conferidos"))}
+        <span className="text-[12.5px]" style={{ color: conferidos === todas.length ? PLAN.contaTexto : C.mute, fontWeight: 600 }}>
+          {conferidos} de {todas.length} conferidos
+        </span>
         {filtrando && (
           <span className="text-[12px]" style={{ color: C.mute }}>
             {linhas.length} de {todas.length} carros · o TOTAL soma só estes ·{" "}
@@ -16261,7 +16271,7 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
           <table className="w-full" style={{ borderCollapse: "collapse" }}>
             <thead>
               <tr>
-                {thO("Compra", "compra", "left")}{thO("Venda", "venda_dia", "left")}{thO("Dias", "dias")}{thO("Carro", "carro", "left", 110)}{thO("Placa", "placa", "left")}{thO("Comprador", "comprador", "left", 160)}
+                {thO("Conf.", "conf", "center")}{thO("Compra", "compra", "left")}{thO("Venda", "venda_dia", "left")}{thO("Dias", "dias")}{thO("Carro", "carro", "left", 110)}{thO("Placa", "placa", "left")}{thO("Comprador", "comprador", "left", 160)}
                 {thO("Valor de venda", "venda")}{thO("Valor cliente", "cliente")}{thO("Débitos", "debitos")}{thO("Quitação", "quitacao")}{thO("Deduções", "deducoes")}{thO("Rent. bruta", "bruta")}
                 {thO("Cautelar", "cautelar")}{thO("Comissão ext.", "comissao")}{thO("Rent. líquida", "liquida")}{thO("Sem.", "semana")}{thO("Negociador", "negociador", "left")}{thO("Meio de alcance", "meio", "left")}{thO("Prospector", "prospector", "left")}
               </tr>
@@ -16272,7 +16282,13 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
                 const z = i % 2 ? PLAN.zebra : undefined;
                 return (
                   <tr key={e.id} onClick={aoAbrir ? () => aoAbrir(e.id) : undefined} title="Abrir a ficha do carro"
-                    className={aoAbrir ? "cursor-pointer hover:brightness-[0.97]" : ""} style={{ background: z }}>
+                    className={aoAbrir ? "cursor-pointer hover:brightness-[0.97]" : ""} style={{ background: e.rent_conferido_em ? "#EAF6EF" : z }}>
+                    {td(<label onClick={(ev) => ev.stopPropagation()} className="flex cursor-pointer items-center justify-center gap-1"
+                        title={e.rent_conferido_em ? `Conferido por ${e.rent_conferido_por_nome || "—"} em ${new Date(e.rent_conferido_em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}. Desmarque para conferir de novo.` : "Marque quando tiver conferido este carro"}>
+                        <input type="checkbox" checked={!!e.rent_conferido_em} disabled={!aoMudar} style={{ width: 16, height: 16, accentColor: PLAN.contaTexto }}
+                          onChange={(ev) => aoMudar && aoMudar(e.id, { rent_conferido: ev.target.checked })} />
+                        {e.rent_conferido_em && <span className="text-[10.5px]" style={{ color: PLAN.contaTexto, fontFamily: F.body }}>{String(e.rent_conferido_por_nome || "").split(" ")[0]}</span>}
+                      </label>, { dir: "left" })}
                     {td(diaBR(e.entrou_em), { dir: "left" })}
                     {/* O DIA DA VENDA decide a semana da comissão; corrigível
                         aqui sem abrir a ficha. */}
@@ -16314,7 +16330,7 @@ function Rentabilidade({ vendidos, comp, aoAbrir, mes, aoImportar, aoMudar, aoPr
                 );
               })}
               <tr style={{ background: PLAN.total }}>
-                {td("TOTAL", { dir: "left", forte: true, fundo: PLAN.total })}{td("", { fundo: PLAN.total })}{td(linhas.length + " carros", { fundo: PLAN.total })}
+                {td("", { fundo: PLAN.total })}{td("TOTAL", { dir: "left", forte: true, fundo: PLAN.total })}{td("", { fundo: PLAN.total })}{td(linhas.length + " carros", { fundo: PLAN.total })}
                 {td("", { fundo: PLAN.total })}{td("", { fundo: PLAN.total })}{td("", { fundo: PLAN.total })}
                 {td(rs(total.venda), { forte: true, fundo: PLAN.total })}{td(rs(total.compra), { forte: true, fundo: PLAN.total })}
                 {td(rs(total.debitos), { forte: true, fundo: PLAN.total })}{td(rs(total.quitacao), { forte: true, fundo: PLAN.total })}
@@ -32203,12 +32219,21 @@ function TelaRecuperarLeads({ perfil }) {
   const FILTROS = [
     ["todos", "Todos", () => true],
     ["a_fazer", "A fazer", (l) => !resolvido(l) && !procurado(l)],
+    // FEITOS (03/12/2026, o Carlos pelo suporte: "acrescentar os clientes feitos na lista… e colocar os respaldos"):
+    // quem já foi trabalhado depois da designação, o mais recente primeiro, com o respaldo à vista.
+    ["feitos", "Feitos", (l) => procurado(l)],
     ["faltando", "Faltando", (l) => !resolvido(l)],
     ["agendados", "Agendados", (l) => l.status === "agendado" || l.status === "confirmado"],
     ["vieram", "Vieram", (l) => l.status === "compareceu"],
     ["sem_chance", "Sem chance", (l) => l.status === "perdido"],
   ];
   const filtroAtual = (FILTROS.find((f) => f[0] === filtro) || FILTROS[0])[2];
+  // Quando foi o último trabalho no lead, e o respaldo: a última anotação que não é só o registro do toque
+  // ("ligou", "mandou WhatsApp"), que o sistema escreve sozinho.
+  const feitoEm = (l) => [l.recuperacao_tocado_em, l.ultima_ligacao_em].filter(Boolean).sort().pop() || "";
+  const RX_TOQUE = /:\s*(ligou|mandou WhatsApp)\s*\([^)]*\)\s*$/;
+  const respaldoDe = (l) => String(l.observacoes || "").split("\n").filter((o) => o.trim() && !RX_TOQUE.test(o)).pop() || "";
+  const feitosHoje = (d || []).filter((l) => procurado(l) && diaDaMensagem(feitoEm(l)) === hoje).length;
   const retornoHoje = lista.filter((l) => !resolvido(l) && l.proximo_contato && l.proximo_contato <= hoje)
     .sort((a, b) => String(a.proximo_contato).localeCompare(String(b.proximo_contato)));
   const idsR = new Set(retornoHoje.map((l) => l.id));
@@ -32249,6 +32274,8 @@ function TelaRecuperarLeads({ perfil }) {
       ? `${fechou ? "FECHOU" : "VEIO À LOJA"}${at.data ? ` em ${diaBR(at.data)}` : ""}${at.negociador_nome ? ` · atendido por ${at.negociador_nome}` : ""}`
       : ag ? `AGENDADO${l.agendado_para ? ` para ${diaDaSemana(String(l.agendado_para).slice(0, 10))}, ${diaBR(String(l.agendado_para).slice(0, 10)).slice(0, 5)} às ${horaBR(l.agendado_para)}` : ""}${l.status === "confirmado" ? " · confirmou" : ""}${l.agendado_por_nome ? ` · por ${l.agendado_por_nome}` : ""}`
       : "";
+    const feito = procurado(l), quando = feitoEm(l), resp = respaldoDe(l);
+    const quandoTxt = quando ? new Date(quando).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return (
       <div key={l.id} className="rounded-xl p-3" style={{ background: fundo, border: `${veio || ag ? 2 : 1}px solid ${borda}` }}>
         {prova && <div className="mb-1.5 inline-block rounded px-2 py-0.5 text-[11.5px] font-bold text-white" style={{ background: borda }}>{prova}</div>}
@@ -32264,6 +32291,12 @@ function TelaRecuperarLeads({ perfil }) {
         <div className="mt-0.5 text-[12.5px]" style={{ color: C.mute }}>
           {[l.carro, l.cidade, ORIG[l.origem] || l.origem, `entrou ${diaBR(String(l.criado_em).slice(0, 10))}`].filter(Boolean).join(" · ")}
         </div>
+        {feito && (
+          <div className="mt-1.5 rounded-md px-2 py-1.5 text-[12.5px]" style={{ background: resp ? "#EAF6EF" : "#FDF3E6" }}>
+            <b style={{ color: resp ? C.verde : C.laranja }}>✓ Feito{quandoTxt ? ` em ${quandoTxt}` : ""}</b>
+            {resp ? <> · <b>Respaldo:</b> {resp}</> : <span style={{ color: C.laranja }}> · sem respaldo — anote abaixo o que o cliente disse</span>}
+          </div>
+        )}
         {!!obs.length && (
           <div className="mt-1.5 rounded-md px-2 py-1.5 text-[12px]" style={{ background: "#FAF8FC" }}>
             {(ver ? obs : obs.slice(-2)).map((o, i) => <div key={i}>{o}</div>)}
@@ -32280,7 +32313,7 @@ function TelaRecuperarLeads({ perfil }) {
           <button onClick={() => setPerdendo(l)} className="rounded-lg border px-3 py-1.5 text-[13px]" style={{ borderColor: C.line, color: C.mute }}>Sem chance</button>
         </div>
         <div className="mt-2 flex gap-1.5">
-          <input className={inputCls} style={inputSty} placeholder="anotar (o que ele disse, o que ficou combinado)…" value={nota[l.id] || ""}
+          <input className={inputCls} style={inputSty} placeholder="respaldo do cliente: o que ele disse, o que ficou combinado…" value={nota[l.id] || ""}
             onChange={(e) => setNota((n) => ({ ...n, [l.id]: e.target.value }))}
             onKeyDown={(e) => { if (e.key === "Enter" && (nota[l.id] || "").trim()) { mexerL(l, { anotar: `${diaBR(hoje)}: ${nota[l.id].trim()}` }, "Anotado."); setNota((n) => ({ ...n, [l.id]: "" })); } }} />
           <button disabled={!(nota[l.id] || "").trim()} onClick={() => { mexerL(l, { anotar: `${diaBR(hoje)}: ${nota[l.id].trim()}` }, "Anotado."); setNota((n) => ({ ...n, [l.id]: "" })); }}
@@ -32335,7 +32368,7 @@ function TelaRecuperarLeads({ perfil }) {
         <div className="flex flex-wrap gap-4 text-[13px]">
           <span><b style={{ fontFamily: F.mono }}>{meu.a_fazer}</b> a fazer</span>
           <span><b style={{ fontFamily: F.mono }}>{meu.faltando}</b> faltando</span>
-          <span><b style={{ fontFamily: F.mono }}>{meu.procurados}</b> procurados</span>
+          <button onClick={() => setFiltro("feitos")} className="underline"><b style={{ fontFamily: F.mono }}>{meu.procurados}</b> feitos{feitosHoje ? ` (${feitosHoje} hoje)` : ""}</button>
           <span style={{ color: C.roxo }}><b style={{ fontFamily: F.mono }}>{meu.agendados}</b> agendados</span>
           <span style={{ color: C.verde }}><b style={{ fontFamily: F.mono }}>{meu.vieram}</b> vieram</span>
         </div>
@@ -32368,8 +32401,9 @@ function TelaRecuperarLeads({ perfil }) {
               {secao("Marcados como sem chance", "", perdidos, C.mute)}
             </>
           ) : (() => {
-            const xs = lista.filter(filtroAtual);
-            return xs.length ? secao((FILTROS.find((f) => f[0] === filtro) || [])[1], "", xs, C.roxo)
+            let xs = lista.filter(filtroAtual);
+            if (filtro === "feitos") xs = xs.slice().sort((a, b) => String(feitoEm(b)).localeCompare(String(feitoEm(a))));
+            return xs.length ? secao((FILTROS.find((f) => f[0] === filtro) || [])[1], filtro === "feitos" ? `os que você já trabalhou, o mais recente primeiro · ${feitosHoje} hoje` : "", xs, C.roxo)
               : <p className="text-[13px]" style={{ color: C.mute }}>Nenhum lead neste filtro.</p>;
           })()}
         </>
@@ -33471,6 +33505,16 @@ function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
       if (fs.length) setFotos(fs); else window.alert("Este carro ainda não tem foto.");
     } catch (e) { window.alert(e.message); }
   };
+  // O CRLV do carro (0195): a janela abre no clique e o endereço chega depois (decisão 15: pop-up depois de await é bloqueado).
+  const abrirCrlv = async () => {
+    const j = window.open("", "_blank");
+    try {
+      const q = c.estoque_id ? `estoque_id=${c.estoque_id}` : `vitrine_id=${c.vitrine_id}`;
+      const d = await partApi(`/api/foto?recurso=crlv-particular&${q}`);
+      if (d.crlv && d.crlv.url) { if (j) j.location.href = d.crlv.url; else window.location.href = d.crlv.url; }
+      else { if (j) j.close(); window.alert("O CRLV deste carro ainda não foi anexado no sistema. Peça ao administrativo, ou anexe na ficha."); }
+    } catch (e) { if (j) j.close(); window.alert(e.message); }
+  };
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border" style={{ borderColor: C.line, background: "#fff" }}>
       <button onClick={abrirFotos} className="relative block aspect-[4/3] w-full" style={{ background: C.bg }}>
@@ -33496,6 +33540,7 @@ function CartaoParticular({ c, capa, eu, aoMudar, aoFicha }) {
           <button onClick={async () => { if (await copiarPart(textoAnuncioPart(c))) { setCopiado(true); setTimeout(() => setCopiado(false), 1800); } }}
             className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado === true ? "copiado ✓" : "Copiar anúncio"}</button>
           {c.veiculo_id && <button onClick={abrirFotos} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>Fotos</button>}
+          <button onClick={abrirCrlv} className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>CRLV</button>
           {c.preco != null && <button onClick={async () => { if (await copiarPart(linkAnuncio(c.id))) { setCopiado("link"); setTimeout(() => setCopiado(false), 1800); } }}
             className="rounded-md border px-2.5 py-1 text-[12.5px]" style={{ borderColor: C.line }}>{copiado === "link" ? "link copiado ✓" : "Link do anúncio"}</button>}
         </div>
@@ -33738,7 +33783,7 @@ const CAMPOS_FICHA_TELA = [
     ["renda", "Renda mensal (R$)"], ["outras_rendas", "Outras rendas", 2], ["obs", "Observações para o correspondente", 3]]],
 ];
 const OBRIG_FICHA_TELA = ["nome", "cpf", "nascimento", "mae", "telefone", "cep", "endereco", "numero", "bairro", "cidade", "uf", "profissao", "renda"];
-const ROTULOS_DOC_FICHA = ["CNH ou RG", "Comprovante de residência", "Comprovante de renda", "Outro"];
+const ROTULOS_DOC_FICHA = ["CNH ou RG", "Comprovante de residência", "Comprovante de renda", "CRLV", "Outro"];
 
 function FichaFinanciamento({ inicial, aoFechar, aoMudar }) {
   const [id, setId] = useState(inicial.id || null);
@@ -33858,12 +33903,17 @@ function FichaFinanciamento({ inicial, aoFechar, aoMudar }) {
 
         <div className="mt-3">
           <div className="mb-1.5 text-[13px] font-bold">Documentos</div>
+          {(f.estoque_id || f.vitrine_id) && id && !docs.some((d) => /crlv/i.test(d.rotulo || "")) && (
+            <div className="mb-1.5 text-[12px]" style={{ color: C.laranja }}>O CRLV deste carro ainda não foi anexado no sistema — anexe aqui (escolha "CRLV") ou peça ao administrativo.</div>
+          )}
           <div className="grid gap-1.5">
             {docs.map((d) => (
               <div key={d.id} className="flex items-center gap-2 text-[13px]">
                 <span className="rounded px-1.5 py-0.5 text-[11px]" style={{ background: C.bg }}>{d.rotulo || "Documento"}</span>
                 {d.url ? <a href={d.url} target="_blank" rel="noopener" className="underline">{d.nome || "arquivo"}</a> : <span>{d.nome}</span>}
-                <button onClick={() => apagarDoc(d)} className="ml-auto text-[12px]" style={{ color: C.laranja }}>apagar</button>
+                {d.do_carro
+                  ? <span className="ml-auto text-[11.5px]" style={{ color: C.mute }}>do carro · vai junto</span>
+                  : <button onClick={() => apagarDoc(d)} className="ml-auto text-[12px]" style={{ color: C.laranja }}>apagar</button>}
               </div>
             ))}
           </div>

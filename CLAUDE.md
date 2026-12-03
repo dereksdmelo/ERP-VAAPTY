@@ -7326,6 +7326,14 @@ pontos fortes, ressalvas, lataria e mecânica (as observações internas continu
 "Tem / Sem leilão / sinistro" sempre, e o resto atrás de "ficha técnica" (`FichaTecnicaPart`); carro sem ficha
 preenchida diz "ficha do carro incompleta" em vez de parecer sem leilão. A página pública do anúncio não mudou.
 
+**O CRLV do carro para o vendedor (0195, 03/12/2026, o Derek: *"preciso que o vendedor tenha acesso ao CRLV do veículo
+pra poder passar ficha"*).** O CRLV mora no `anexo` do atendimento de compra, que o vendedor não lê (`fora_vendedor`).
+`particular_crlv(estoque, vitrine)` abre SÓ o CRLV, e só de carro que está na vitrine (pátio, ou fora do estoque
+aprovado/pendente), na franquia do login; o `api/foto.js` assina o link depois (`crlvDaVitrine`,
+`?recurso=crlv-particular`, a ordem da decisão 9). O cartão da vitrine tem o botão "CRLV", e a ficha de financiamento
+traz o CRLV do carro na lista de documentos ("do carro · vai junto") e o manda ao correspondente com os outros. Sem CRLV
+anexado (11 dos 28 do pátio em 03/12/2026), a tela diz para anexar na ficha ou pedir ao administrativo.
+
 **O CRM dos clientes particulares (0187, no mesmo dia, o Derek: *"um controle pra saber informações de cada cliente.
 se já passou ficha ou não. quais interesses deles, qual o momento do cliente. pesquisa do cliente… um perfil bem
 completo"*).** Venda a particular → Clientes (`CrmParticular`, `PerfilClienteParticular`, `?recurso=cliente-part` no

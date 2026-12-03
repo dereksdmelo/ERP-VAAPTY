@@ -1334,14 +1334,43 @@ async function assinarDocs(caminhos) {
 }
 async function docsDaFicha(tok, fichaId) {
   if (!RX_UUID.test(String(fichaId || ""))) return [];
-  const f = await banco(`${REST("ficha_financiamento")}?select=id&id=eq.${fichaId}&limit=1`, { headers: cabecalhos(tok) });
+  const f = await banco(`${REST("ficha_financiamento")}?select=id,estoque_id,vitrine_id&id=eq.${fichaId}&limit=1`, { headers: cabecalhos(tok) });
   if (!(Array.isArray(f) && f[0])) return [];
   const ls = await banco(`${REST("ficha_financiamento_doc")}?select=id,caminho,nome,tipo,bytes,rotulo,criado_em&ficha_id=eq.${fichaId}&order=criado_em.asc`, { headers: cabecalhos(tok) });
   const lista = Array.isArray(ls) ? ls : [];
+  // O CRLV do carro vai junto (0195): é o do atendimento de quem vendeu o carro à Vaapty, que o vendedor não lê.
+  let crlv = null;
+  try {
+    const fx = f[0].estoque_id || f[0].vitrine_id ? f[0] : null;
+    crlv = fx ? await crlvDaVitrine(tok, fx.estoque_id, fx.vitrine_id) : null;
+  } catch (e) {}
   const urls = await assinarDocs(lista.map((x) => x.caminho));
-  return lista.map((x) => ({ ...x, url: urls[x.caminho] || null }));
+  const docs = lista.map((x) => ({ ...x, url: urls[x.caminho] || null }));
+  if (crlv && !docs.some((x) => /crlv/i.test(x.rotulo || ""))) {
+    docs.unshift({ id: "crlv-do-carro", do_carro: true, rotulo: "CRLV", nome: crlv.nome, tipo: crlv.tipo, url: crlv.url });
+  }
+  return docs;
 }
 module.exports.docsDaFicha = docsDaFicha;
+
+/* O CRLV DO CARRO DA VITRINE (0195, 03/12/2026, o Derek: "preciso que o vendedor tenha acesso ao CRLV do veículo pra
+ * poder passar ficha"). O CRLV mora no `anexo` do atendimento de compra, que o vendedor não lê (0186). A ordem é a da
+ * decisão 9: `particular_crlv` roda com o token de quem pede — só devolve o caminho de carro que está na vitrine, e só
+ * o CRLV —, e só então a chave do Storage assina o link. */
+async function crlvDaVitrine(tok, estoqueId, vitrineId) {
+  const est = RX_UUID.test(String(estoqueId || "")) ? estoqueId : null;
+  const vit = RX_UUID.test(String(vitrineId || "")) ? vitrineId : null;
+  if (!est && !vit) return null;
+  const r = await banco(`${URL_BASE}/rest/v1/rpc/particular_crlv`, {
+    method: "POST", headers: json(tok), body: JSON.stringify({ p_estoque: est, p_vitrine: vit }),
+  });
+  const a = Array.isArray(r) ? r[0] : null;
+  if (!a || !a.caminho) return null;
+  const urls = await assinarDocs([a.caminho]);
+  if (!urls[a.caminho]) return null;
+  return { url: urls[a.caminho], nome: a.nome || "CRLV.pdf", tipo: a.tipo || "application/pdf", criado_em: a.criado_em };
+}
+module.exports.crlvDaVitrine = crlvDaVitrine;
 
 async function fichaDocs(req, res, tok) {
   if (req.method === "GET") {
@@ -2058,6 +2087,12 @@ module.exports = async function handler(req, res) {
   if (String(req.query.recurso || "") === "empresa-anexo") {
     try { return await anexosEmpresa(req, res, tok); }
     catch (e) { return res.status(e.status || 500).json({ erro: limpar(e.message) || "Falha no documento." }); }
+  }
+  if (String(req.query.recurso || "") === "crlv-particular") {
+    try {
+      const c = await crlvDaVitrine(tok, req.query.estoque_id, req.query.vitrine_id);
+      return res.status(200).json({ crlv: c });
+    } catch (e) { return res.status(e.status || 502).json({ erro: "Não consegui abrir o CRLV." }); }
   }
   if (String(req.query.recurso || "") === "ficha-doc") {
     try { return await fichaDocs(req, res, tok); }
