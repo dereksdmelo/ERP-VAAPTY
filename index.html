@@ -32323,12 +32323,12 @@ function TelaRecuperarLeads({ perfil }) {
       </div>
     );
   };
-  const secao = (titulo, sub, xs, cor) => !xs.length ? null : (
+  const secao = (titulo, sub, xs, cor, teto) => !xs.length ? null : (
     <section>
       <div className="text-[12px] font-bold uppercase tracking-[0.08em]" style={{ color: cor || C.ink }}>{titulo} ({xs.length})</div>
       {sub && <div className="mb-1.5 text-[12px]" style={{ color: C.mute }}>{sub}</div>}
-      <div className="space-y-2">{xs.slice(0, 60).map(cartao)}</div>
-      {xs.length > 60 && <p className="mt-1 text-[12px]" style={{ color: C.mute }}>…e mais {xs.length - 60}. Trabalhe estes e a lista anda.</p>}
+      <div className="space-y-2">{xs.slice(0, teto || 60).map(cartao)}</div>
+      {xs.length > (teto || 60) && <p className="mt-1 text-[12px]" style={{ color: C.mute }}>…e mais {xs.length - (teto || 60)}. {teto ? "Use a busca para achar os outros." : "Trabalhe estes e a lista anda."}</p>}
     </section>
   );
   const meu = placar.find((p) => p.perfil_id === quem);
@@ -32403,7 +32403,7 @@ function TelaRecuperarLeads({ perfil }) {
           ) : (() => {
             let xs = lista.filter(filtroAtual);
             if (filtro === "feitos") xs = xs.slice().sort((a, b) => String(feitoEm(b)).localeCompare(String(feitoEm(a))));
-            return xs.length ? secao((FILTROS.find((f) => f[0] === filtro) || [])[1], filtro === "feitos" ? `os que você já trabalhou, o mais recente primeiro · ${feitosHoje} hoje` : "", xs, C.roxo)
+            return xs.length ? secao((FILTROS.find((f) => f[0] === filtro) || [])[1], filtro === "feitos" ? `os que você já trabalhou, o mais recente primeiro · ${feitosHoje} hoje` : "", xs, C.roxo, filtro === "feitos" ? 400 : 0)
               : <p className="text-[13px]" style={{ color: C.mute }}>Nenhum lead neste filtro.</p>;
           })()}
         </>
