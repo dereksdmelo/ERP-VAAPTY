@@ -4852,6 +4852,13 @@ quem tem carro no mês: ex-negociador fora do cadastro (FELIPE, SAVYON,
 HENRIQUE — o Derek: "pode tirar") só aparece no mês em que vendeu. Os
 carros deles não mudam.
 
+**O conferido da Rentabilidade (0196, 03/12/2026, a Amanda pelo suporte: *"algo que eu possa dar um check que o
+processo foi conferido aqui pela rentabilidade"*).** A primeira coluna da planilha, "Conf.", é uma caixa por carro:
+marcar grava `estoque.rent_conferido_em`, `rent_conferido_por` e o nome, carimbados pelo servidor (`rent_conferido`
+no PATCH de `?recurso=estoque`), só financeiro ou gerente. A linha conferida fica verde com o primeiro nome de quem
+conferiu, o alto diz "N de M conferidos" e o filtro separa "falta conferir". Mudar um valor do carro depois NÃO
+desmarca: quem reconfere desmarca e marca de novo.
+
 **A previsão de rentabilidade (0118)** — o Derek: *"valores prováveis de
 venda nos carros que estão em estoque… vendendo todos, ou só alguns…
 às vezes já vendemos um e queremos saber quanto vai dar, mas não tem
@@ -6652,7 +6659,12 @@ no contador de ligações e a anotação vai às observações. O gerente distri
 em que o lead ENTROU, fases do quadro (novo, agendar, contato futuro, não veio,
 perdido), origens, só os sem dono, um teto; os pesos dividem (roda com pesos,
 os novos e os velhos misturados entre todos). Ficam de fora quem já tem hora
-marcada ou veio, quem não tem telefone e quem é de fora da região. **Veio é ter vindo à loja alguma vez**
+marcada ou veio, quem não tem telefone e quem é de fora da região. **O filtro "Feitos" e o respaldo (03/12/2026, o Carlos pelo suporte: *"acrescentar os clientes feitos na lista… e
+colocar os respaldos dos clientes"*).** "Feitos" lista quem já foi trabalhado depois da designação (o `procurado` da
+0156), o mais recente primeiro, com quantos foram hoje. O cartão trabalhado mostra "✓ Feito em dd/mm hh:mm" e o
+**respaldo**: a última anotação que não é o registro automático do toque ("ligou", "mandou WhatsApp" — `RX_TOQUE`);
+sem ela, em laranja, "sem respaldo — anote abaixo o que o cliente disse".
+**Veio é ter vindo à loja alguma vez**
 (01/12/2026, o Derek: *"os que já vieram viram FLUXO e devem entrar na recuperação normal"*): lead com atendimento
 ligado, ou cujo telefone (DDD + oito últimos) já teve atendimento, não é distribuído — a prévia diz quantos —, e o
 que já estava designado assim some da lista e do placar. O que veio DEPOIS da designação, pelo agendamento da

@@ -756,6 +756,16 @@ async function estoque(req, res, tok) {
     // A previsão de rentabilidade (0118): valor provável e a nota.
     if (c.venda_prevista !== undefined) mud.venda_prevista = c.venda_prevista === null || c.venda_prevista === "" ? null : decimal(c.venda_prevista);
     if (c.venda_prevista_nota !== undefined) mud.venda_prevista_nota = texto(c.venda_prevista_nota);
+    /* O CONFERIDO DA RENTABILIDADE (0196, 03/12/2026, a Amanda pelo suporte). Quem carimba é o servidor, pelo token:
+     * "conferido" sem dizer por quem não responde nada quando o número é contestado. Só financeiro ou gerente. */
+    if (c.rent_conferido !== undefined) {
+      const pode = await supa(`${URL_BASE}/rest/v1/rpc/e_financeiro`, { method: "POST", headers: cabecalhos(tok, { "Content-Type": "application/json" }), body: "{}" }).catch(() => false);
+      if (pode !== true) return res.status(403).json({ erro: "Só o financeiro ou o gerente marca a conferência da rentabilidade." });
+      const eu = c.rent_conferido ? await perfilDoToken(tok) : null;
+      mud.rent_conferido_em = c.rent_conferido ? new Date().toISOString() : null;
+      mud.rent_conferido_por = eu ? eu.id : null;
+      mud.rent_conferido_por_nome = eu ? eu.nome : null;
+    }
     if (c.comprador_id !== undefined) {
       mud.comprador_id = RX_ID.test(String(c.comprador_id || "")) ? c.comprador_id : null;
     }
