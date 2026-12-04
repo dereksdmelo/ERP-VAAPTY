@@ -25649,11 +25649,126 @@ function FinNotas() {
   );
 }
 
+/* A FATURA DO CARTÃO EM PDF, CONFERIDA ANTES DE LANÇAR (04/12/2026, o Derek). A IA lê o PDF; aqui cada item aparece
+ * com a categoria que o histórico do cartão sugere (a mesma loja já lançada antes), e o que JÁ está lançado nesta
+ * fatura (o parcelado de 12× lançado de uma vez, a compra digitada à mão) vem desmarcado — lançar de novo dobraria.
+ * Embaixo, o que está no sistema e não apareceu no PDF, para conferir. Nada se grava até "Lançar". */
+function ImportarFatura({ cartao, lido, cats, faturas, aoFechar, aoFeito }) {
+  const [ref, setRef] = useState(lido.ref);
+  const [itens, setItens] = useState(() => (lido.itens || []).map((x, i) => ({ ...x, k: i, marcado: !x.ja_lancado,
+    valorTxt: centavosBR(x.valor), categoria_id: x.categoria_id || "" })));
+  const [erro, setErro] = useState(""); const [indo, setIndo] = useState(false);
+  const muda = (k, mud) => setItens((xs) => xs.map((x) => (x.k === k ? { ...x, ...mud } : x)));
+  const marcados = itens.filter((x) => x.marcado);
+  const somaTudo = itens.reduce((t, x) => t + (x.estorno ? -1 : 1) * (numeroBR(x.valorTxt) || 0), 0);
+  const somaMarcados = marcados.reduce((t, x) => t + (x.estorno ? -1 : 1) * (numeroBR(x.valorTxt) || 0), 0);
+  const semCat = marcados.filter((x) => !x.categoria_id).length;
+  const bate = lido.total_pdf == null || Math.abs(somaTudo - lido.total_pdf) < 0.02;
+  const refs = Array.from(new Set([lido.ref, ...faturas.map((f) => f.ref)])).sort().reverse();
+  const lancar = async () => {
+    setErro("");
+    if (!marcados.length) { setErro("Nenhum item marcado."); return; }
+    if (semCat && !window.confirm(`${semCat} item(ns) sem categoria vão entrar como "sem categoria" (aparecem nas Pendências). Lançar assim mesmo?`)) return;
+    setIndo(true);
+    try {
+      await fin("cartao", { acao: "importar_fatura" }, finJson("POST", { conta_id: cartao.id, ref, itens: marcados.map((x) => ({
+        data: x.data, descricao: x.descricao, valor: numeroBR(x.valorTxt), estorno: x.estorno, parcela: x.parcela, parcelas: x.parcelas,
+        categoria_id: x.categoria_id || null, cartao: x.cartao })) }));
+      aoFeito(ref);
+    } catch (e) { setErro(e.message); setIndo(false); }
+  };
+  const sel = "rounded border px-1 py-0.5 text-[12px] outline-none";
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 lg:p-8" style={{ background: "rgba(24,18,33,0.45)" }} onClick={aoFechar}>
+      <div className="w-full max-w-5xl rounded-xl p-4" style={{ background: C.paper }} onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <div className="text-[17px] font-bold">Fatura lida do PDF · {cartao.nome}</div>
+            <div className="text-[12px]" style={{ color: C.mute }}>
+              {lido.vencimento ? `Vence ${diaBR(lido.vencimento)} · ` : ""}{(lido.itens || []).length} itens lidos
+              {lido.total_pdf != null ? ` · total impresso ${rs2(lido.total_pdf)}` : ""}
+            </div>
+          </div>
+          <button onClick={aoFechar} className="text-[13px]" style={{ color: C.mute }}>fechar</button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px]">
+          <span>Lançar na fatura de</span>
+          <select className={sel} style={inputSty} value={ref} onChange={(e) => setRef(e.target.value)}>
+            {refs.map((r) => <option key={r} value={r}>{rotuloMes(`${r}-01`)}</option>)}
+          </select>
+          {!bate && <span className="rounded px-2 py-0.5 font-semibold" style={{ background: AMARELO.fundo, color: AMARELO.texto }}>
+            os itens lidos somam {rs2(somaTudo)} e a fatura diz {rs2(lido.total_pdf)} — confira se faltou ou sobrou alguma linha</span>}
+          {bate && lido.total_pdf != null && <span style={{ color: C.verde, fontWeight: 600 }}>os itens somam o total da fatura ✓</span>}
+        </div>
+        <div className="rolar mt-2 overflow-x-auto rounded-lg" style={{ border: `1px solid ${C.line}` }}>
+          <table className="w-full text-[12.5px]" style={{ borderCollapse: "collapse", minWidth: 780 }}>
+            <thead><tr>{["", "Data", "Item", "Parcela", "Categoria", "Valor"].map((h, i) => (
+              <th key={i} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em]" style={{ color: C.mute, textAlign: i === 5 ? "right" : "left", borderBottom: `1px solid ${C.line}` }}>{h}</th>))}</tr></thead>
+            <tbody>
+              {itens.map((x) => (
+                <tr key={x.k} style={{ borderBottom: `1px solid ${C.line}`, opacity: x.marcado ? 1 : 0.5 }}>
+                  <td className="px-2 py-1"><input type="checkbox" checked={x.marcado} onChange={(e) => muda(x.k, { marcado: e.target.checked })} /></td>
+                  <td className="whitespace-nowrap px-2 py-1" style={{ color: C.mute }}>{x.data ? diaBR(x.data) : "—"}</td>
+                  <td className="px-2 py-1">
+                    <input value={x.descricao} onChange={(e) => muda(x.k, { descricao: e.target.value })} className="w-full rounded border px-1.5 py-0.5 outline-none" style={inputSty} />
+                    {x.ja_lancado && <span className="block text-[10.5px]" style={{ color: AMARELO.texto }}>já lançado nesta fatura: {x.ja_lancado.descricao}</span>}
+                    {x.cartao && <span className="block text-[10.5px]" style={{ color: C.mute }}>cartão {x.cartao}</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1" style={{ color: C.mute }}>{x.parcelas ? `${x.parcela || "?"}/${x.parcelas}` : "à vista"}{x.estorno ? " · estorno" : ""}</td>
+                  <td className="px-2 py-1">
+                    <select className={`${sel} max-w-[200px]`} style={{ ...inputSty, borderColor: x.categoria_id || !x.marcado ? C.line : C.laranja }} value={x.categoria_id} onChange={(e) => muda(x.k, { categoria_id: e.target.value })}>
+                      <option value="">— categoria —</option>{(cats || []).map((c) => <option key={c.id} value={c.id}>{rotCat(c)}</option>)}
+                    </select>
+                  </td>
+                  <td className="px-2 py-1 text-right">
+                    <input inputMode="decimal" value={x.valorTxt} onChange={(e) => muda(x.k, { valorTxt: e.target.value })} className="w-24 rounded border px-1.5 py-0.5 text-right outline-none"
+                      style={{ ...inputSty, fontFamily: F.mono, color: x.estorno ? C.verde : C.ink }} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!!(lido.so_no_sistema || []).length && (
+          <div className="mt-2 rounded-lg p-2 text-[12px]" style={{ background: C.bg }}>
+            <b>No sistema nesta fatura e não achados no PDF</b> <span style={{ color: C.mute }}>— confira (lançado errado, ou a fatura do banco ainda não trouxe):</span>
+            {lido.so_no_sistema.map((l) => <div key={l.id} className="flex justify-between"><span>{diaBR(l.data)} · {l.descricao}</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{rs2(l.valor)}</span></div>)}
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <BotaoPrimario onClick={lancar} disabled={indo || !marcados.length}>{indo ? "Lançando…" : `Lançar ${marcados.length} ${marcados.length === 1 ? "item" : "itens"} · ${rs2(somaMarcados)}`}</BotaoPrimario>
+          {semCat > 0 && <span className="text-[12px]" style={{ color: C.laranja }}>{semCat} sem categoria</span>}
+          {erro && <span className="text-[12.5px]" style={{ color: C.laranja }}>{erro}</span>}
+          <span className="ml-auto text-[11.5px]" style={{ color: C.mute }}>Uma linha por item, nesta fatura. Parcela 4/12 entra como a 4ª; as próximas entram com as próximas faturas.</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FinCartoes() {
   const [d, setD] = useState(null); const [erro, setErro] = useState("");
   const [cartaoId, setCartaoId] = useState(""); const [ref, setRef] = useState("");
   const [nova, setNova] = useState(null); const [pagando, setPagando] = useState(null);
   const [novoCartao, setNovoCartao] = useState(null);
+  // A fatura em PDF (04/12/2026): lida pela IA, conferida aqui, lançada item a item.
+  const [lendoPdf, setLendoPdf] = useState(false); const [lido, setLido] = useState(null);
+  const lerPdf = (arq) => {
+    if (!arq) return;
+    if (!/pdf$/i.test(arq.type || arq.name)) { setErro("Escolha o PDF da fatura."); return; }
+    if (arq.size > 10 * 1024 * 1024) { setErro("PDF grande demais (até 10 MB)."); return; }
+    setErro(""); setLendoPdf(true);
+    const fr = new FileReader();
+    fr.onload = async () => {
+      try {
+        const r = await fin("cartao", { acao: "ler_fatura" }, finJson("POST", { conta_id: cartaoId, pdf: String(fr.result), ref }));
+        setLido(r);
+      } catch (e) { setErro(e.message); }
+      setLendoPdf(false);
+    };
+    fr.onerror = () => { setErro("Não consegui ler o arquivo."); setLendoPdf(false); };
+    fr.readAsDataURL(arq);
+  };
   const [cats] = useCategoriasFin(true);
   const carregar = (manter) => {
     if (!manter) setD(null);
@@ -25777,6 +25892,11 @@ function FinCartoes() {
             <b className="text-[15px]">{fat ? `Fatura de ${mesRot(fat.ref)}` : "Compras do cartão"}</b>
             {fat && <span className="text-[12px]" style={{ color: C.mute }}>fecha {diaBR(fat.fechamento)} · vence {diaBR(fat.vencimento)}{fat.pago_em ? ` · paga em ${diaBR(fat.pago_em)} (${rs2(fat.valor_pago)})` : ""}</span>}
             <span className="ml-auto flex gap-2">
+              <label className="cursor-pointer rounded-md border px-3 py-1 text-[12.5px] font-semibold" style={{ borderColor: C.roxo, color: C.roxo, opacity: lendoPdf ? 0.6 : 1 }}
+                title="Mande o PDF da fatura do banco: a IA lê os itens, você confere e lança">
+                {lendoPdf ? "Lendo o PDF… (até 1 min)" : "Importar fatura (PDF)"}
+                <input type="file" accept="application/pdf,.pdf" className="hidden" disabled={lendoPdf} onChange={(e) => { lerPdf(e.target.files && e.target.files[0]); e.target.value = ""; }} />
+              </label>
               <button onClick={() => setNova({ data: hojeEmSP(), descricao: "", favorecido: "", categoria_id: "", valor: "", parcelas: 1, estorno: false, observacao: "" })}
                 className="rounded-md px-3 py-1 text-[12.5px] font-semibold text-white" style={{ background: C.roxo }}>+ compra</button>
               {fat && fat.estado !== "paga" && fat.total > 0 && (
@@ -25785,6 +25905,8 @@ function FinCartoes() {
               {fat && fat.estado === "paga" && <button onClick={() => desfazerPagamento(fat)} className="text-[12.5px]" style={{ color: C.mute }}>desfazer pagamento</button>}
             </span>
           </div>
+          {lido && <ImportarFatura cartao={cartao} lido={lido} cats={cats} faturas={(cartao && d.cartoes.find((x) => x.conta.id === cartao.id) || {}).faturas || []}
+            aoFechar={() => setLido(null)} aoFeito={(r) => { setLido(null); setRef(r); carregar(true); }} />}
           {pagando && (
             <div className="flex flex-wrap items-end gap-2 rounded-xl p-3" style={{ background: C.bg, border: `1px solid ${C.roxo}` }}>
               <label><Rotulo req>Sai de</Rotulo><select className={sel} style={inputSty} value={pagando.de} onChange={(e) => setPagando({ ...pagando, de: e.target.value })}>

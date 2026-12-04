@@ -4090,6 +4090,130 @@ async function cartao(req, res, tok) {
     return res.status(201).json({ ok: true, criadas: r.length });
   }
 
+  /* A FATURA EM PDF (04/12/2026, o Derek: "preciso colocar a fatura do cartão de crédito em pdf aqui pra lançar os
+   * itens da fatura automaticamente"). Dois passos, e nada se grava no primeiro:
+   *   ler_fatura     o PDF vai ao Claude, que devolve os itens (data, estabelecimento, valor, parcela k/n, estorno) e o
+   *                  vencimento; aqui se escolhe a fatura, se sugere a categoria pelo histórico do cartão (a mesma loja
+   *                  já lançada antes) e se marca o que JÁ está lançado nesta fatura — o parcelado de 12× lançado de
+   *                  uma vez já tem a parcela deste mês, e lançar de novo dobraria.
+   *   importar_fatura  grava os itens que a pessoa conferiu: UMA linha por item, na fatura escolhida (a parcela 4/12
+   *                  entra como a 4ª; as próximas entram com as próximas faturas). */
+  if (req.method === "POST" && String(req.query.acao || "") === "ler_fatura") {
+    const c = await corpoDe(req) || {};
+    const contaId = idOuNulo(c.conta_id);
+    const cartaoCad = cartoes.find((x) => x.id === contaId);
+    if (!cartaoCad) return res.status(400).json({ erro: "Escolha um cartão." });
+    const pdf = String(c.pdf || "").replace(/^data:[^,]*,/, "");
+    if (pdf.length < 200) return res.status(400).json({ erro: "Mande o PDF da fatura." });
+    if (pdf.length > 14 * 1024 * 1024) return res.status(413).json({ erro: "PDF grande demais (até uns 10 MB)." });
+    const chave = process.env.ANTHROPIC_API_KEY;
+    if (!chave) return res.status(501).json({ erro: "A leitura por IA não está ligada (falta a ANTHROPIC_API_KEY)." });
+    const modelo = process.env.IA_MODELO_FATURA || process.env.IA_MODELO || "claude-haiku-4-5-20251001";
+    const instrucao = [
+      "Você lê a fatura de um cartão de crédito empresarial brasileiro e devolve SÓ um JSON, sem texto antes ou depois:",
+      '{"vencimento":"AAAA-MM-DD","total":0.00,"itens":[{"data":"AAAA-MM-DD","descricao":"","valor":0.00,"estorno":false,"parcela":null,"parcelas":null,"cartao":""}]}',
+      "Regras:",
+      "- itens são os LANÇAMENTOS desta fatura: compras, compras parceladas (a parcela deste mês), estornos/créditos, tarifas, anuidade, IOF, juros e encargos.",
+      "- NÃO são itens: o pagamento da fatura anterior, o saldo anterior, os totais e subtotais, o limite, e as parcelas FUTURAS listadas como 'próximas faturas' ou 'compras parceladas a vencer'.",
+      "- data: a data que aparece na linha (a da compra). Se a linha só tem dia/mês, use o ano que faz sentido pelo vencimento da fatura (compra de dezembro numa fatura que vence em janeiro é do ano anterior).",
+      "- descricao: o estabelecimento como está escrito, sem o número da parcela.",
+      "- valor: positivo, o valor que entra NESTA fatura (a parcela, não o total da compra). Valores em reais com vírgula decimal viram ponto.",
+      "- estorno: true para crédito/estorno/devolução (valor que diminui a fatura).",
+      "- parcela e parcelas: em 'LOJA 04/12' é parcela 4 de 12; compra à vista fica null e null.",
+      "- cartao: os 4 últimos dígitos do cartão da linha, se a fatura separar por cartão; senão vazio.",
+      "- total: o total da fatura como está impresso.",
+      "Não invente linha. Se algo estiver ilegível, deixe de fora.",
+    ].join("\n");
+    let r;
+    try {
+      r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", signal: AbortSignal.timeout(110000),
+        headers: { "x-api-key": chave, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelo, max_tokens: 16000, system: instrucao,
+          messages: [{ role: "user", content: [
+            { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } },
+            { type: "text", text: "Devolva o JSON da fatura." }] }] }),
+      });
+    } catch (e) { return res.status(502).json({ erro: "Não consegui falar com a IA (demorou demais). Tente de novo." }); }
+    const corpo = await r.text();
+    if (!r.ok) return res.status(502).json({ erro: r.status === 401 ? "A chave da IA foi recusada." : `A IA não leu o PDF (${r.status}).` });
+    let lido = null;
+    try {
+      const d = JSON.parse(corpo);
+      const txt = ((d.content || []).find((x) => x.type === "text") || {}).text || "";
+      const ini = txt.indexOf("{"), fim = txt.lastIndexOf("}");
+      lido = JSON.parse(txt.slice(ini, fim + 1));
+    } catch (e) { return res.status(502).json({ erro: "A IA não devolveu a fatura num formato legível. Tente de novo." }); }
+    const { fecha, venc } = cfg(cartaoCad);
+    const vencPdf = dataISO(lido.vencimento);
+    // A fatura do PDF: a que vence na data impressa (venc > fecha: vence no mesmo mês do fechamento).
+    let ref = /^\d{4}-\d{2}$/.test(String(c.ref || "")) ? String(c.ref) : null;
+    if (vencPdf) ref = venc > fecha ? vencPdf.slice(0, 7) : mesMais(vencPdf.slice(0, 7), -1);
+    if (!ref) ref = refDaCompra(hoje, fecha);
+    const itens = (Array.isArray(lido.itens) ? lido.itens : []).map((x) => ({
+      data: dataISO(x.data), descricao: texto(x.descricao) || "", valor: Math.round(Math.abs(Number(x.valor) || 0) * 100) / 100,
+      estorno: x.estorno === true, parcela: Number(x.parcela) > 0 ? Math.trunc(Number(x.parcela)) : null,
+      parcelas: Number(x.parcelas) > 1 ? Math.trunc(Number(x.parcelas)) : null, cartao: String(x.cartao || "").replace(/\D/g, "").slice(-4) || null,
+    })).filter((x) => x.valor > 0 && x.descricao);
+    // O que já está no cartão: as compras desta fatura (para não dobrar) e o histórico (para a categoria).
+    const linhas = await supa(`${base("fin_lancamento")}?select=id,data,descricao,debito,credito,categoria_id,fin_categoria(grupo)` +
+      `&conta_id=eq.${contaId}&situacao=eq.efetivado&order=data.desc&limit=4000`, { headers: cab(tok) }) || [];
+    const compras = linhas.filter((l) => !(l.fin_categoria && l.fin_categoria.grupo === "transferencia"));
+    const daFatura = compras.filter((l) => refDaCompra(l.data, fecha) === ref);
+    const norm = (t) => semAcentoS(t).toUpperCase().replace(/\(\d+\/\d+\)/g, " ").replace(/\d{2}\/\d{2}/g, " ").replace(/[^A-Z ]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+    const chaveLoja = (t) => norm(t).slice(0, 2).join(" ");
+    const catPor = {};
+    compras.forEach((l) => { const k = chaveLoja(l.descricao); if (k && l.categoria_id && !catPor[k]) catPor[k] = l.categoria_id; });
+    const usadas = new Set();
+    itens.forEach((x) => {
+      const v = x.estorno ? -x.valor : x.valor;
+      const ws = norm(x.descricao);
+      const ja = daFatura.find((l) => !usadas.has(l.id) && Math.abs(((Number(l.debito) || 0) - (Number(l.credito) || 0)) - v) < 0.011 &&
+        (!ws.length || norm(l.descricao).some((w) => ws.indexOf(w) >= 0)));
+      if (ja) { usadas.add(ja.id); x.ja_lancado = { id: ja.id, descricao: ja.descricao }; }
+      x.categoria_id = catPor[chaveLoja(x.descricao)] || null;
+    });
+    const soNoSistema = daFatura.filter((l) => !usadas.has(l.id)).map((l) => ({ id: l.id, data: l.data, descricao: l.descricao,
+      valor: Math.round(((Number(l.debito) || 0) - (Number(l.credito) || 0)) * 100) / 100 }));
+    const soma = Math.round(itens.reduce((t, x) => t + (x.estorno ? -x.valor : x.valor), 0) * 100) / 100;
+    return res.status(200).json({ ref, vencimento: vencPdf, total_pdf: Number(lido.total) || null, soma_itens: soma, itens, so_no_sistema: soNoSistema });
+  }
+
+  if (req.method === "POST" && String(req.query.acao || "") === "importar_fatura") {
+    const c = await corpoDe(req) || {};
+    const contaId = idOuNulo(c.conta_id);
+    const cartaoCad = cartoes.find((x) => x.id === contaId);
+    if (!cartaoCad) return res.status(400).json({ erro: "Escolha um cartão." });
+    const ref = String(c.ref || "");
+    if (!/^\d{4}-\d{2}$/.test(ref)) return res.status(400).json({ erro: "Escolha a fatura." });
+    const { fecha } = cfg(cartaoCad);
+    const itens = (Array.isArray(c.itens) ? c.itens : []).map((x) => ({
+      data: dataISO(x.data), descricao: texto(x.descricao), valor: Math.round(Math.abs(decimal(x.valor) || 0) * 100) / 100,
+      estorno: x.estorno === true, parcela: Number(x.parcela) > 0 ? Math.trunc(Number(x.parcela)) : null,
+      parcelas: Number(x.parcelas) > 1 ? Math.trunc(Number(x.parcelas)) : null, categoria_id: idOuNulo(x.categoria_id),
+      cartao: String(x.cartao || "").replace(/\D/g, "").slice(-4) || null,
+    })).filter((x) => x.valor > 0 && x.descricao);
+    if (!itens.length) return res.status(400).json({ erro: "Nenhum item para lançar." });
+    const novos = itens.map((x) => {
+      // A data da compra cai nesta fatura; a parcela k/n vai k−1 meses adiante, e se ainda assim não cair aqui,
+      // entra no último dia do ciclo desta fatura (o dia do fechamento).
+      let dia = x.data || dataNoMes(ref, fecha);
+      if (x.parcela && x.parcela > 1 && x.data) dia = dataNoMes(mesMais(x.data.slice(0, 7), x.parcela - 1), Number(x.data.slice(8, 10)));
+      if (refDaCompra(dia, fecha) !== ref) dia = dataNoMes(ref, Math.min(Number(String(dia).slice(8, 10)) || fecha, fecha));
+      const obs = [x.parcelas ? `parcela ${x.parcela || "?"}/${x.parcelas}${x.data ? ` · compra em ${x.data.split("-").reverse().join("/")}` : ""}` : null,
+        x.cartao ? `cartão ${x.cartao}` : null, "lido do PDF da fatura"].filter(Boolean).join(" · ");
+      return {
+        conta_id: contaId, data: dia, competencia: competenciaDe(dia), categoria_id: x.categoria_id,
+        descricao: x.parcelas ? `${x.descricao} (${x.parcela || "?"}/${x.parcelas})` : x.descricao,
+        debito: x.estorno ? 0 : x.valor, credito: x.estorno ? x.valor : 0, situacao: "efetivado", conciliado: true, origem: "cartao",
+        observacao: obs, parcela: x.parcelas ? x.parcela : null, parcelas: x.parcelas || null,
+      };
+    });
+    const r = await supa(base("fin_lancamento"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify(novos) });
+    if (!(r || []).length) return recusado(res);
+    return res.status(201).json({ ok: true, criadas: r.length });
+  }
+
   /* PAGAR A FATURA = a transferência da conta pagadora para o cartão. Fora do DRE (a despesa já foi
    * lançada compra a compra); o saldo devido do cartão cai pelo valor pago. */
   if (req.method === "POST" && String(req.query.acao || "") === "pagar") {
