@@ -22227,7 +22227,7 @@ function FinInvestidores({ comp }) {
   const inativos = lista.filter((x) => !x.investidor.ativo);
   const total = ativos.reduce((t, x) => t + (Number(x.saldo_hoje) || 0), 0);
   const jurosMes = ativos.reduce((t, x) => t + (Number(x.juros.juros) || 0), 0);
-  const aGerar = ativos.filter((x) => x.juros.devido && !x.juros.gerado && Number(x.juros.juros) > 0).length;
+  const aGerar = ativos.filter((x) => (x.juros.devido || x.juros.previsto) && !x.juros.gerado && Number(x.juros.juros) > 0).length;
   const combinado = (i) => {
     const taxa = `${String(Number(i.taxa_mensal) || 0).replace(".", ",")}% ao mês`;
     const modo = i.juros_modo === "capitaliza" ? "soma ao saldo" : "pago";
@@ -22240,10 +22240,11 @@ function FinInvestidores({ comp }) {
     if (g) {
       if (g.origem === "juros_capitalizado") return <span style={{ color: C.verde, fontWeight: 600 }}>somado ao saldo</span>;
       if (g.situacao === "efetivado") return <span style={{ color: C.verde, fontWeight: 600 }}>pago</span>;
-      return <span style={{ color: AMARELO.texto, fontWeight: 600 }}>a pagar · vence {diaBR(g.vencimento || j.vencimento)}</span>;
+      return <span style={{ color: AMARELO.texto, fontWeight: 600 }}>{j.previsto ? "previsto" : "a pagar"} · vence {diaBR(g.vencimento || j.vencimento)}</span>;
     }
     if (!(Number(j.juros) > 0)) return <span style={{ color: C.mute }}>{Number(x.investidor.taxa_mensal) > 0 ? "sem saldo no período" : "sem taxa"}</span>;
     if (j.devido) return <span style={{ color: C.laranja, fontWeight: 600 }}>venceu — gerar</span>;
+    if (j.previsto) return <span style={{ color: C.laranja, fontWeight: 600 }}>vence {diaBR(j.referencia)} — gerar o previsto</span>;
     return <span style={{ color: C.mute }}>{x.investidor.tipo === "socio" ? "no fim do mês" : `em ${diaBR(j.referencia)}`}</span>;
   };
   const th = "whitespace-nowrap px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.04em]";
