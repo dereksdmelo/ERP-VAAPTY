@@ -1550,7 +1550,7 @@ function checklistTemConta(cl) {
 async function puxarDoChecklist(tok, atendimentoId) {
   const cab = { headers: cabecalhos(tok) };
   const e = ((await supa(`${base("estoque")}?select=id,valor_compra,compra_provisoria,compra_manual,situacao,natureza,` +
-    `estoque_custo(id,tipo,descricao,previsto,realizado,do_fechamento)` +
+    `estoque_custo(id,tipo,descricao,previsto,realizado,do_fechamento,desdobrado,chave_checklist)` +
     `&atendimento_id=eq.${atendimentoId}&order=entrou_em.desc&limit=1`, cab)) || [])[0];
   if (!e) return { ok: true, nada: true };
   if (e.natureza && e.natureza !== "compra") return { ok: true, nao_e_carro: true };
@@ -1586,13 +1586,15 @@ async function puxarDoChecklist(tok, atendimentoId) {
     /* As linhas que vieram do check list o acompanham (0151): o previsto
      * muda, a que surgiu entra, a que saiu sai — só as que ainda não foram
      * pagas (`realizado` nulo). A paga e a digitada à mão não se tocam. */
-    const chave = (x) => `${x.tipo}|${String(x.descricao || "").trim().toLowerCase()}`;
+    /* A linha que o financeiro DIVIDIU em pedaços (0203, `desdobrado`) é achada pela chave que tinha antes
+     * (`chave_checklist`) e não volta ao total do check list: os pedaços são o detalhe dele. */
+    const chave = (x) => x.chave_checklist || `${x.tipo}|${String(x.descricao || "").trim().toLowerCase()}`;
     const usadas = new Set();
     for (const l of linhas) {
-      const ja = doFech.find((x) => !usadas.has(x.id) && chave(x) === chave(l)) || doFech.find((x) => !usadas.has(x.id) && x.tipo === l.tipo && x.realizado == null);
+      const ja = doFech.find((x) => !usadas.has(x.id) && chave(x) === chave(l)) || doFech.find((x) => !usadas.has(x.id) && !x.desdobrado && x.tipo === l.tipo && x.realizado == null);
       if (ja) {
         usadas.add(ja.id);
-        if (ja.realizado == null && Math.abs((Number(ja.previsto) || 0) - l.previsto) >= 0.005) {
+        if (!ja.desdobrado && ja.realizado == null && Math.abs((Number(ja.previsto) || 0) - l.previsto) >= 0.005) {
           await supa(`${base("estoque_custo")}?id=eq.${ja.id}`, { method: "PATCH", headers: cabecalhos(tok), body: JSON.stringify({ previsto: l.previsto, descricao: l.descricao }) });
           feito.custos_mudados = (feito.custos_mudados || 0) + 1;
         }
@@ -1602,7 +1604,7 @@ async function puxarDoChecklist(tok, atendimentoId) {
       }
     }
     for (const x of doFech) {
-      if (!usadas.has(x.id) && x.realizado == null) {
+      if (!usadas.has(x.id) && x.realizado == null && !x.desdobrado) {
         await supa(`${base("estoque_custo")}?id=eq.${x.id}`, { method: "DELETE", headers: cabecalhos(tok) }).catch(() => {});
         feito.custos_tirados = (feito.custos_tirados || 0) + 1;
       }

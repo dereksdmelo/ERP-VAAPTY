@@ -24441,6 +24441,7 @@ function EditarTitulo({ titulo, aoFechar, aoMudou, novo }) {
           <BotaoPrimario onClick={salvar} disabled={!!indo}>{indo === "salvar" ? "Salvando…" : "Salvar"}</BotaoPrimario>
           {aberto && !novo && <button onClick={cancelar} className="ml-auto text-[12.5px]" style={{ color: C.mute }}>cancelar título</button>}
         </div>
+        {aberto && !novo && !t0.uniao_id && <DividirTitulo titulo={t0} cats={cats} aoFeito={() => { aoMudou(); aoFechar(); }} />}
         {aberto && !novo && (
           <div className="mt-4 rounded-lg p-3" style={{ background: C.bg }}>
             <div className="text-[12px] font-bold uppercase tracking-[0.06em]" style={{ color: ROTULO_COR }}>Registrar pagamento (baixa)</div>
@@ -24466,6 +24467,107 @@ function EditarTitulo({ titulo, aoFechar, aoMudou, novo }) {
         )}
         {erro && <p className="mt-2 text-[12.5px]" style={{ color: C.laranja }}>{erro}</p>}
       </div>
+    </div>
+  );
+}
+
+/* DIVIDIR O TÍTULO EM TÍTULOS MENORES (0203, 04/12/2026, o Derek: "os negociadores colocam débitos todos juntos
+ * num título só pra descontar do cliente, mas ali tem cautelar, vistoria, despachante… precisamos destrinchar pra
+ * depois fazer a conciliação"). Os pedaços somam o título; o primeiro fica nele, os outros nascem ao lado. No título
+ * do contrato do carro cada pedaço tem o TIPO do custo (é o que a rentabilidade lê) e vira linha de custo do carro;
+ * nos outros, cada pedaço pode ter a sua categoria. Componente de topo: declarado dentro do editor, o campo perderia o
+ * foco a cada tecla (decisão 7). */
+function DividirTitulo({ titulo, cats, aoFeito }) {
+  const t0 = titulo;
+  const total = Math.round(((Number(t0.debito) || 0) + (Number(t0.credito) || 0)) * 100) / 100;
+  const doCarro = String(t0.item_contrato || "").startsWith("custo:") && String(t0.item_contrato || "").indexOf("#") < 0;
+  const [aberto, setAberto] = useState(false);
+  const [partes, setPartes] = useState([]);
+  const [erro, setErro] = useState(""); const [indo, setIndo] = useState(false);
+  const tipoDe = (txt) => /cautelar|laudo|per[ií]cia/i.test(txt) ? "cautelar" : /vistoria/i.test(txt) ? "outro"
+    : /despachant|documenta|transfer|cart[oó]rio|crlv|dut|placa/i.test(txt) ? "documentacao"
+    : /guincho|frete|transporte/i.test(txt) ? "transporte" : /ipva|multa|licenc|d[eé]bito/i.test(txt) ? "debitos" : "outro";
+  const abrir = () => {
+    const desc = String(t0.descricao || "").split(" · ")[0];
+    setPartes([{ descricao: desc, valor: "", tipo: doCarro ? "debitos" : "", categoria_id: "" },
+      { descricao: "", valor: "", tipo: doCarro ? "cautelar" : "", categoria_id: "" }]);
+    setErro(""); setAberto(true);
+  };
+  const muda = (i, k, v) => setPartes((ps) => ps.map((p, j) => {
+    if (j !== i) return p;
+    const n = { ...p, [k]: v };
+    if (k === "descricao" && doCarro && !p.tipoTocado) n.tipo = tipoDe(v) || p.tipo;
+    if (k === "tipo") n.tipoTocado = true;
+    return n;
+  }));
+  const soma = Math.round(partes.reduce((s2, p) => s2 + (numeroBR(p.valor) || 0), 0) * 100) / 100;
+  const falta = Math.round((total - soma) * 100) / 100;
+  const completar = () => {
+    // O último pedaço sem valor fica com o que falta.
+    const i = partes.map((p) => !(numeroBR(p.valor) > 0)).lastIndexOf(true);
+    if (i < 0 || falta <= 0) return;
+    muda(i, "valor", centavosBR(falta));
+  };
+  const dividir = async () => {
+    setErro("");
+    const ps = partes.filter((p) => numeroBR(p.valor) > 0);
+    if (ps.length < 2) { setErro("Pelo menos dois pedaços com valor."); return; }
+    if (Math.abs(falta) >= 0.01) { setErro(falta > 0 ? `Faltam ${rs2(falta)} para fechar o título.` : `Os pedaços passam ${rs2(-falta)} do título.`); return; }
+    if (ps.some((p) => !String(p.descricao || "").trim())) { setErro("Diga o que é cada pedaço."); return; }
+    setIndo(true);
+    try {
+      await fin("titulo", { acao: "desdobrar", id: t0.id }, finJson("POST", { partes: ps.map((p) => ({
+        descricao: p.descricao.trim(), valor: numeroBR(p.valor), tipo: doCarro ? p.tipo : undefined, categoria_id: !doCarro && p.categoria_id ? p.categoria_id : undefined })) }));
+      aoFeito();
+    } catch (e) { setErro(e.message); setIndo(false); }
+  };
+  const sel = "rounded border px-1.5 py-1 text-[12.5px] outline-none";
+  return (
+    <div className="mt-4 rounded-lg p-3" style={{ background: "#F1ECF8" }}>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <div className="text-[12px] font-bold uppercase tracking-[0.06em]" style={{ color: C.roxo }}>Dividir em títulos menores</div>
+        {!aberto && <button onClick={abrir} className="text-[12.5px] font-semibold" style={{ color: C.roxo }}>dividir…</button>}
+      </div>
+      <p className="mt-0.5 text-[11.5px]" style={{ color: C.mute }}>
+        Um título que junta várias coisas (débitos com cautelar, vistoria, despachante…) vira um título para cada uma, somando o mesmo
+        {doCarro ? " — e cada pedaço vira uma linha de custo do carro com o tipo escolhido, que é o que a rentabilidade lê." : "."} Depois cada
+        um se concilia com a sua linha do banco.
+      </p>
+      {aberto && (
+        <div className="mt-2 space-y-1.5">
+          {partes.map((p, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-1.5">
+              <input className={`${sel} min-w-[180px] flex-1`} style={inputSty} placeholder={i === 0 ? "o que fica neste título" : "ex.: Cautelar, Vistoria, Despachante"}
+                value={p.descricao} onChange={(e) => muda(i, "descricao", e.target.value)} />
+              {doCarro ? (
+                <select className={sel} style={inputSty} value={p.tipo} onChange={(e) => muda(i, "tipo", e.target.value)} title="Tipo do custo do carro">
+                  {TIPOS_CUSTO.filter(([v2]) => v2 !== "receita_extra").map(([v2, r]) => <option key={v2} value={v2}>{r}</option>)}
+                </select>
+              ) : (
+                <select className={sel} style={inputSty} value={p.categoria_id} onChange={(e) => muda(i, "categoria_id", e.target.value)} title="Categoria (vazio: a do título)">
+                  <option value="">a mesma categoria</option>
+                  {(cats || []).map((c) => <option key={c.id} value={c.id}>{rotCat(c)}</option>)}
+                </select>
+              )}
+              <input className={`${sel} w-28 text-right`} style={{ ...inputSty, fontFamily: F.mono }} inputMode="decimal" placeholder="valor"
+                value={p.valor} onChange={(e) => muda(i, "valor", e.target.value)} />
+              {partes.length > 2 && <button onClick={() => setPartes((ps) => ps.filter((_, j) => j !== i))} className="text-[12px]" style={{ color: C.mute }} title="Tirar este pedaço">✕</button>}
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-3 pt-1 text-[12.5px]">
+            <button onClick={() => setPartes((ps) => [...ps, { descricao: "", valor: "", tipo: doCarro ? "outro" : "", categoria_id: "" }])} className="font-semibold" style={{ color: C.roxo }}>+ pedaço</button>
+            {falta > 0.004 && <button onClick={completar} className="font-semibold" style={{ color: C.roxo }}>pôr o que falta no último</button>}
+            <span style={{ color: Math.abs(falta) < 0.01 ? C.verde : C.laranja, fontVariantNumeric: "tabular-nums" }}>
+              {rs2(soma)} de {rs2(total)}{Math.abs(falta) >= 0.01 ? (falta > 0 ? ` · faltam ${rs2(falta)}` : ` · passou ${rs2(-falta)}`) : " · fecha"}
+            </span>
+            <span className="ml-auto flex items-center gap-2">
+              <button onClick={() => setAberto(false)} className="text-[12.5px]" style={{ color: C.mute }}>cancelar</button>
+              <BotaoPrimario onClick={dividir} disabled={indo || Math.abs(falta) >= 0.01}>{indo ? "Dividindo…" : `Dividir em ${partes.filter((p) => numeroBR(p.valor) > 0).length || partes.length}`}</BotaoPrimario>
+            </span>
+          </div>
+          {erro && <p className="text-[12.5px]" style={{ color: C.laranja }}>{erro}</p>}
+        </div>
+      )}
     </div>
   );
 }

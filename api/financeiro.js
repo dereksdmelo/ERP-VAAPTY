@@ -62,6 +62,8 @@ const hojeAqui = () => new Date().toLocaleDateString("en-CA", { timeZone: "Ameri
 const competenciaDe = (v) => { const d = dataISO(v); return d ? `${d.slice(0, 8)}01` : null; };
 // O primeiro dia do mês seguinte a uma competência ("2026-10-01" → "2026-11-01").
 const proximoMes = (comp) => { const y = Number(comp.slice(0, 4)), m = Number(comp.slice(5, 7)); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`; };
+// Os tipos da linha de custo do carro (enum custo_tipo) que um pedaço de título pode ter.
+const TIPOS_CUSTO_OK = ["quitacao", "debitos", "cautelar", "transporte", "reparo", "juros", "documentacao", "deducao", "comissao_externa", "outro"];
 const fimDoMes = (comp) => {
   const [a, m] = comp.split("-").map(Number);
   const u = new Date(Date.UTC(a, m, 0)).getUTCDate();
@@ -2283,6 +2285,88 @@ async function titulo(req, res, tok) {
     const r = await supa(`${base("fin_lancamento")}?uniao_id=eq.${id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok, REP),
       body: JSON.stringify({ situacao: "efetivado", conta_id: contaId, data: dataISO(c.data) || hojeAqui(), conciliado: !!c.conciliado, revisar: false }) }) || [];
     return res.status(200).json({ ok: true, baixados: r.length });
+  }
+  /* DIVIDIR O TÍTULO EM TÍTULOS MENORES (0203, 04/12/2026, o Derek: "os negociadores colocam débitos todos juntos
+   * num título só pra descontar do cliente, mas ali tem cautelar, vistoria, despachante… precisamos destrinchar pra
+   * depois fazer a conciliação"). O título em aberto vira N títulos com a mesma soma: o primeiro pedaço fica no
+   * próprio título, os outros nascem ao lado, com os mesmos dados (conta, carro, centro, competência, vencimento).
+   * NO TÍTULO DO CONTRATO DO CARRO (`custo:<id>`) a divisão é na LINHA DE CUSTO do carro, que é de onde o título
+   * nasce: sem isso a sincronização juntaria tudo de volta. Cada pedaço vira uma linha de `estoque_custo` com o tipo
+   * escolhido (cautelar, documentação…) — que é o que a rentabilidade lê — e o título dela. A linha original fica
+   * marcada (`desdobrado`) para o check list não refazer o total dela por cima. */
+  if (req.method === "POST" && String(req.query.acao || "") === "desdobrar") {
+    const id = idOuNulo(req.query.id);
+    const c = await corpoDe(req) || {};
+    if (!id) return res.status(400).json({ erro: "id inválido." });
+    const t = um(await supa(`${base("fin_lancamento")}?select=*,fin_rateio(id)&id=eq.${id}`, { headers: cab(tok) }));
+    if (!t || t.situacao !== "aberto") return res.status(409).json({ erro: "Só se divide título em aberto (o pago se divide na Conciliação)." });
+    if (t.uniao_id) return res.status(409).json({ erro: "Este título está numa união: tire-o da união antes de dividir." });
+    if ((t.fin_rateio || []).length) return res.status(409).json({ erro: "Este título está repartido em categorias: desfaça a repartição antes." });
+    const saida = Number(t.debito) > 0;
+    const total = Math.round(((Number(t.debito) || 0) + (Number(t.credito) || 0)) * 100) / 100;
+    const partes = (Array.isArray(c.partes) ? c.partes : []).map((x) => ({
+      descricao: texto(x.descricao) || null, valor: Math.round((decimal(x.valor) || 0) * 100) / 100,
+      tipo: TIPOS_CUSTO_OK.indexOf(String(x.tipo || "")) >= 0 ? String(x.tipo) : null, categoria_id: idOuNulo(x.categoria_id),
+    })).filter((x) => x.valor > 0);
+    if (partes.length < 2) return res.status(400).json({ erro: "Divida em pelo menos duas partes, cada uma com valor." });
+    const soma = Math.round(partes.reduce((s2, x) => s2 + x.valor, 0) * 100) / 100;
+    if (Math.abs(soma - total) >= 0.01) return res.status(400).json({ erro: `As partes somam ${soma.toFixed(2).replace(".", ",")} e o título é de ${total.toFixed(2).replace(".", ",")}.` });
+    const k = String(t.item_contrato || "");
+    try {
+      if (k.startsWith("custo:") && t.estoque_id) {
+        if (k.indexOf("#") >= 0) return res.status(409).json({ erro: "Este título é uma parte já paga de outro." });
+        const cid = idOuNulo(k.slice(6));
+        const pagas = await supa(`${base("fin_lancamento")}?select=id&estoque_id=eq.${t.estoque_id}&item_contrato=like.${encodeURIComponent(k)}%23*&situacao=neq.cancelado&limit=1`, { headers: cab(tok) }).catch(() => []) || [];
+        if (pagas.length) return res.status(409).json({ erro: "Este custo já teve um pagamento parcial: divida o que falta na Conciliação." });
+        const cu = um(await supa(`${base("estoque_custo")}?select=*&id=eq.${cid}`, { headers: cab(tok) }));
+        if (!cu) return res.status(404).json({ erro: "A linha de custo do carro deste título não existe mais." });
+        if (Number(cu.previsto) < 0 || cu.tipo === "receita_extra") return res.status(409).json({ erro: "Receita extra não se divide aqui." });
+        const ev = um(await supa(`${base("estoque")}?select=descricao_carro,veiculo(placa,marca_modelo)&id=eq.${t.estoque_id}`, { headers: cab(tok) }));
+        const v = (ev && ev.veiculo) || { marca_modelo: ev && ev.descricao_carro };
+        const carro = [v.marca_modelo, v.placa].filter(Boolean).join(" ");
+        const pago = cu.realizado != null;
+        const TIPO_NEG = { quitacao: "quitacao", debitos: "debitos" };
+        const chaveCl = cu.chave_checklist || `${cu.tipo}|${String(cu.descricao || "").trim().toLowerCase()}`;
+        const [p0, ...resto] = partes;
+        const tipo0 = p0.tipo || cu.tipo;
+        await supa(`${base("estoque_custo")}?id=eq.${cid}`, { method: "PATCH", headers: cab(tok), body: JSON.stringify({
+          tipo: tipo0, descricao: p0.descricao || cu.descricao, previsto: p0.valor, ...(pago ? { realizado: p0.valor } : {}),
+          desdobrado: true, ...(cu.do_fechamento ? { chave_checklist: chaveCl } : {}) }) });
+        await supa(`${base("fin_lancamento")}?id=eq.${t.id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok), body: JSON.stringify({
+          debito: p0.valor, tipo_negociacao: TIPO_NEG[tipo0] || "outro", descricao: `${p0.descricao || cu.descricao || tipo0} · ${carro}` }) });
+        const novos = [];
+        for (const p of resto) {
+          const tp = p.tipo || cu.tipo;
+          const nc = um(await supa(base("estoque_custo"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify({
+            estoque_id: t.estoque_id, tipo: tp, descricao: p.descricao || null, previsto: p.valor, ...(pago ? { realizado: p.valor, pago_em: cu.pago_em || null } : {}),
+            do_fechamento: false, desdobrado_de: cid }) }));
+          if (!nc) throw new Error("Não consegui criar a linha de custo de um pedaço.");
+          const nt = um(await supa(base("fin_lancamento"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify({
+            situacao: "aberto", origem: "contrato", item_contrato: `custo:${nc.id}`, estoque_id: t.estoque_id, tipo_negociacao: TIPO_NEG[tp] || "outro",
+            categoria_id: t.categoria_id, descricao: `${p.descricao || tp} · ${carro}`, favorecido: t.favorecido || null, favorecido_id: t.favorecido_id || null,
+            conta_id: t.conta_id || null, centro_custo_id: t.centro_custo_id || null, debito: p.valor, credito: 0,
+            vencimento: t.vencimento, data: t.data || t.vencimento, competencia: t.competencia }) }));
+          novos.push(nt && nt.id);
+        }
+        return res.status(200).json({ ok: true, partes: partes.length, novos });
+      }
+      // Título comum: o primeiro pedaço fica nele, os outros nascem ao lado.
+      const [p0, ...resto] = partes;
+      const lado = (v) => (saida ? { debito: v, credito: 0 } : { debito: 0, credito: v });
+      await supa(`${base("fin_lancamento")}?id=eq.${t.id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok), body: JSON.stringify({
+        ...lado(p0.valor), ...(p0.descricao ? { descricao: p0.descricao } : {}), ...(p0.categoria_id ? { categoria_id: p0.categoria_id } : {}) }) });
+      const copia = ["conta_id", "data", "vencimento", "competencia", "categoria_id", "favorecido", "favorecido_id", "funcionario_id",
+        "investidor_id", "centro_custo_id", "estoque_id", "tipo_negociacao", "observacao"];
+      const novos = resto.map((p) => {
+        const n = { situacao: "aberto", origem: "desdobrado" };
+        copia.forEach((x) => { if (t[x] != null) n[x] = t[x]; });
+        n.descricao = p.descricao || t.descricao;
+        if (p.categoria_id) n.categoria_id = p.categoria_id;
+        return { ...n, ...lado(p.valor) };
+      });
+      const r = await supa(base("fin_lancamento"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify(novos) });
+      return res.status(200).json({ ok: true, partes: partes.length, novos: (r || []).map((x) => x.id) });
+    } catch (x) { return res.status(400).json({ erro: x.message }); }
   }
   if (req.method === "POST" && ["atribuir_carro", "tirar_carro"].indexOf(String(req.query.acao || "")) >= 0) {
     const id = idOuNulo(req.query.id);
