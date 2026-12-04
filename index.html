@@ -11587,7 +11587,7 @@ function TelaDiarioPreVenda({ comp }) {
             <Cartao rot="1ª resposta" val={mn(H.resposta.mediana)}
               sub={`média ${mn(mR)}${H.resposta.ate5 !== null && H.resposta.ate5 !== undefined ? ` · ${H.resposta.ate5}% em até 5 min` : ""}`}
               bom={cmp(H.resposta.mediana, mR, false)} />
-            <Cartao rot="Esperando agora" val={d.esperando_agora || 0} sub="escreveram e ninguém respondeu" bom={(d.esperando_agora || 0) <= 3} />
+            <Cartao rot="Esperando agora" val={d.esperando_agora || 0} sub="escreveram por último nos últimos 7 dias e ninguém respondeu nem marcou como lida" bom={(d.esperando_agora || 0) <= 3} />
           </div>
         </div>
       )}
