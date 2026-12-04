@@ -644,7 +644,7 @@ async function importar(req, res, tok) {
   // com o que se digitou, e casar por nome erraria mais que acertaria.
   const abertos = await supa(
     `${base("fin_lancamento")}?select=id,debito,credito,vencimento,descricao,favorecido,conta_id,conta_fixa_id,categoria_id,competencia,` +
-    `favorecido_id,funcionario_id,estoque_id,tipo_negociacao,observacao,item_contrato,investidor_id,centro_custo_id,fin_conta_fixa(nome,favorecido,valor_livre)&situacao=eq.aberto&uniao_id=is.null&limit=2000`,
+    `favorecido_id,funcionario_id,estoque_id,tipo_negociacao,observacao,item_contrato,investidor_id,centro_custo_id,juros_ref,fin_conta_fixa(nome,favorecido,valor_livre)&situacao=eq.aberto&uniao_id=is.null&limit=2000`,
     { headers: cab(tok) });
   const casados = [];
   const usados = {};
@@ -861,7 +861,7 @@ async function importar(req, res, tok) {
           estoque_id: t.estoque_id || (placa ? estoquePorPlaca[placa] || null : null),
           tipo_negociacao: t.tipo_negociacao || null, funcionario_id: t.funcionario_id || null,
           conta_fixa_id: t.conta_fixa_id || null, observacao: t.observacao || null, item_contrato: t.item_contrato || null,
-          investidor_id: t.investidor_id || null, centro_custo_id: t.centro_custo_id || null,
+          investidor_id: t.investidor_id || null, centro_custo_id: t.centro_custo_id || null, juros_ref: t.juros_ref || null,
           favorecido_id: t.favorecido_id || favPor[docNa(l.descricao)] || null, favorecido: t.favorecido || null,
           conciliado: true, revisar: true, origem: fitid ? "ofx" : "planilha", chave_extrato: chave,
         },
@@ -1162,12 +1162,25 @@ async function projecaoDoMes(tok, comp, d, folhaPronta) {
      * bonificação"). A prevista é a da aba Folha: a linha salva manda;
      * sem ela, o combinado NO RITMO do mês; sem combinado, o salário
      * base. Cada parte desconta o que já entrou na categoria dela. */
-    const prev = { salario: 0, comissao: 0, bonificacao: 0 };
+    /* O DESCONTO (falta, cobrança — o vale `desconto`, 0200) reduz a folha prevista: a pessoa recebe
+     * menos. Sai do salário primeiro, depois da comissão. O adiantamento (o vale que sai do caixa) não
+     * reduz nada: ele é parte do pagamento e abate o que falta lançar, abaixo. */
+    const pessoasFolha = [];
+    const comDesconto = (fid, sal, com, bon, desc) => {
+      let d = Number(desc) || 0;
+      const s0 = Math.max(0, sal - d); d -= sal - s0;
+      const c0 = Math.max(0, com - d);
+      pessoasFolha.push({ fid, salario: s0, comissao: c0, bonificacao: bon });
+    };
     ((folha && folha.linhas) || []).forEach((l) => {
       const fonte = !l.gravada && l.combinado && folha.aberto ? l.combinado.ritmo_partes : l;
-      ["salario", "comissao", "bonificacao"].forEach((k) => { prev[k] += Number(fonte[k]) || 0; });
+      comDesconto(l.funcionario_id, Number(fonte.salario) || 0, Number(fonte.comissao) || 0, Number(fonte.bonificacao) || 0, l.descontos);
     });
-    ((folha && folha.so_combinado) || []).forEach((p) => { ["salario", "comissao", "bonificacao"].forEach((k) => { prev[k] += Number(p[k]) || 0; }); });
+    ((folha && folha.so_combinado) || []).forEach((p) => {
+      comDesconto(p.funcionario_id || p.id, Number(p.salario) || 0, Number(p.comissao) || 0, Number(p.bonificacao) || 0, 0);
+    });
+    const prev = { salario: 0, comissao: 0, bonificacao: 0 };
+    pessoasFolha.forEach((p) => { ["salario", "comissao", "bonificacao"].forEach((k) => { prev[k] += p[k]; }); });
     const catDe = { salario: cfg && cfg.folha_cat_salario, comissao: cfg && cfg.folha_cat_comissao, bonificacao: cfg && cfg.folha_cat_bonificacao };
     /* A FOLHA PAGA NUMA VEZ SÓ (08/11/2026, o Derek: a financeira baixa o pagamento
      * da pessoa inteiro como "Prestação de Serviço", mas ele já inclui a comissão, e a
@@ -1179,14 +1192,6 @@ async function projecaoDoMes(tok, comp, d, folhaPronta) {
     (cats || []).filter((c) => c.nome === "Vale" && c.pede_funcionario).forEach((c) => catsFolha.add(c.id));
     const alocado = { salario: 0, comissao: 0, bonificacao: 0 };
     const atribuidoPorCat = {};
-    const pessoasFolha = [];
-    ((folha && folha.linhas) || []).forEach((l) => {
-      const fonte = !l.gravada && l.combinado && folha.aberto ? l.combinado.ritmo_partes : l;
-      pessoasFolha.push({ fid: l.funcionario_id, salario: Number(fonte.salario) || 0, comissao: Number(fonte.comissao) || 0, bonificacao: Number(fonte.bonificacao) || 0 });
-    });
-    ((folha && folha.so_combinado) || []).forEach((p) => {
-      pessoasFolha.push({ fid: p.funcionario_id || p.id, salario: Number(p.salario) || 0, comissao: Number(p.comissao) || 0, bonificacao: Number(p.bonificacao) || 0 });
-    });
     pessoasFolha.forEach((p) => {
       const porCat = (d.lancado_por_func || {})[p.fid] || {};
       // A bonificação é paga pontualmente, na categoria dela, e só abate a bonificação. Salário
@@ -1784,6 +1789,9 @@ async function anexarTitulos(tok, lista) {
 async function ligarLinhaAoTitulo(tok, l, t) {
   const mud = { conciliado: true, revisar: false };
   if (t.competencia) mud.competencia = t.competencia;
+  // O mês em que o juro rendeu (0200): sem ele, a linha que paga o juro de novembro (competência dezembro)
+  // passaria pelo juro de dezembro, e o de dezembro não seria gerado.
+  if (t.juros_ref) mud.juros_ref = t.juros_ref;
   if (t.conta_fixa_id) mud.conta_fixa_id = t.conta_fixa_id;
   if (!(l.fin_rateio || []).length) {
     ["categoria_id", "estoque_id", "tipo_negociacao", "funcionario_id", "investidor_id"].forEach((k) => { if (t[k]) mud[k] = t[k]; });
@@ -1809,6 +1817,7 @@ async function parteDoTitulo(tok, t, valor, extra, linhaId) {
   let parte;
   if (linhaId) {
     const mud = { conciliado: true, revisar: false, competencia: t.competencia };
+    if (t.juros_ref) mud.juros_ref = t.juros_ref;
     ["categoria_id", "estoque_id", "tipo_negociacao", "funcionario_id", "favorecido_id", "investidor_id", "centro_custo_id"].forEach((k) => { if (t[k]) mud[k] = t[k]; });
     if (item) mud.item_contrato = item;
     mud.observacao = `Parte do título "${t.descricao || ""}" (${total.toFixed(2).replace(".", ",")})`;
@@ -2487,6 +2496,20 @@ async function negociacao(req, res, tok) {
 
 /* ------------------ vales e folha ------------------ */
 
+/* O título a pagar de um vale (0127): a pessoa, a categoria Vale (ou a do salário) e o valor. */
+async function tituloDoVale(tok, l) {
+  const cfg = await supa(`${base("fin_config")}?select=*&id=eq.1`, { headers: cab(tok) }).then(um).catch(() => null);
+  const func = um(await supa(`${base("fin_funcionario")}?select=nome&id=eq.${l.funcionario_id}`, { headers: cab(tok) }).catch(() => []));
+  const catVale = um(await supa(`${base("fin_categoria")}?select=id&nome=eq.Vale&ativa=eq.true`, { headers: cab(tok) }).catch(() => []));
+  const catDoVale = (catVale && catVale.id) || (cfg && cfg.folha_cat_salario) || null;
+  if (!catDoVale) return null;
+  const desc = `Vale — ${(func && func.nome) || "funcionário"}${l.descricao ? ` (${l.descricao})` : ""}`;
+  return um(await supa(base("fin_lancamento"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify({
+    data: l.data, vencimento: l.data, competencia: l.competencia, categoria_id: catDoVale,
+    descricao: desc, favorecido: (func && func.nome) || null, funcionario_id: l.funcionario_id,
+    debito: l.valor, credito: 0, situacao: "aberto", origem: "vale" }) }).catch(() => null));
+}
+
 async function vale(req, res, tok) {
   if (req.method === "GET") {
     const comp = competenciaDe(req.query.competencia) || competenciaDe(hojeAqui());
@@ -2510,6 +2533,7 @@ async function vale(req, res, tok) {
     if (c.valor !== undefined) l.valor = Math.abs(decimal(c.valor) || 0);
     if (c.descricao !== undefined) l.descricao = texto(c.descricao);
     if (c.descontado !== undefined) l.descontado = !!c.descontado;
+    if (c.desconto !== undefined) l.desconto = !!c.desconto;
     if (req.method === "POST") {
       if (!l.funcionario_id || !l.valor) return res.status(400).json({ erro: "Informe o funcionário e o valor." });
       l.data = l.data || hojeAqui(); l.competencia = l.competencia || competenciaDe(l.data);
@@ -2517,26 +2541,29 @@ async function vale(req, res, tok) {
        * Folha, nasce um título a pagar com a pessoa e a categoria da folha: é ele que a
        * Conciliação liga ao PIX, e é por ele que o DRE e a projeção enxergam o vale como
        * pagamento da pessoa. Sem categoria da folha configurada, nasce só o registro. */
-      const cfg = await supa(`${base("fin_config")}?select=*&id=eq.1`, { headers: cab(tok) }).then(um).catch(() => null);
-      const func = um(await supa(`${base("fin_funcionario")}?select=nome&id=eq.${l.funcionario_id}`, { headers: cab(tok) }).catch(() => []));
-      let titulo = null;
-      // A categoria do vale é a "Vale" do plano de contas (dentro de Pessoas); sem ela, a do salário.
-      const catVale = um(await supa(`${base("fin_categoria")}?select=id&nome=eq.Vale&ativa=eq.true`, { headers: cab(tok) }).catch(() => []));
-      const catDoVale = (catVale && catVale.id) || (cfg && cfg.folha_cat_salario) || null;
-      if (catDoVale) {
-        const desc = `Vale — ${(func && func.nome) || "funcionário"}${l.descricao ? ` (${l.descricao})` : ""}`;
-        titulo = um(await supa(base("fin_lancamento"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify({
-          data: l.data, vencimento: l.data, competencia: l.competencia, categoria_id: catDoVale,
-          descricao: desc, favorecido: (func && func.nome) || null, funcionario_id: l.funcionario_id,
-          debito: l.valor, credito: 0, situacao: "aberto", origem: "vale" }) }).catch(() => null));
-        if (titulo) l.lancamento_id = titulo.id;
-      }
+      /* DESCONTO (falta, cobrança): não sai dinheiro — só abate do líquido na Folha e da folha prevista. */
+      const titulo = l.desconto ? null : await tituloDoVale(tok, l);
+      if (titulo) l.lancamento_id = titulo.id;
       const r = await supa(base("fin_vale"), { method: "POST", headers: cab(tok, REP), body: JSON.stringify(l) });
       if (!um(r)) return recusado(res);
-      return res.status(201).json({ ok: true, vale: um(r), titulo: !!titulo, aviso: titulo ? undefined : "O vale foi registrado na Folha, mas não virou título: escolha as categorias da folha na aba Folha." });
+      return res.status(201).json({ ok: true, vale: um(r), titulo: !!titulo, aviso: titulo || l.desconto ? undefined : "O vale foi registrado na Folha, mas não virou título: escolha as categorias da folha na aba Folha." });
     }
     const id = String(req.query.id || "");
     if (!RX_ID.test(id)) return res.status(400).json({ erro: "id inválido." });
+    /* Trocar entre desconto e adiantamento: o desconto perde o título em aberto (não sai dinheiro); o
+     * adiantamento ganha o título a pagar. Já pago no banco, não vira desconto. */
+    if (l.desconto !== undefined) {
+      const at = um(await supa(`${base("fin_vale")}?select=*&id=eq.${id}`, { headers: cab(tok) }).catch(() => []));
+      if (at && l.desconto && at.lancamento_id) {
+        const t = um(await supa(`${base("fin_lancamento")}?select=situacao,extrato_id&id=eq.${at.lancamento_id}`, { headers: cab(tok) }).catch(() => []));
+        if (t && (t.situacao === "efetivado" || t.extrato_id)) return res.status(409).json({ erro: "Esse vale já foi pago no banco: é adiantamento, não desconto." });
+        await supa(`${base("fin_lancamento")}?id=eq.${at.lancamento_id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok), body: JSON.stringify({ situacao: "cancelado" }) }).catch(() => {});
+        l.lancamento_id = null;
+      } else if (at && !l.desconto && !at.lancamento_id) {
+        const t = await tituloDoVale(tok, { ...at, ...l });
+        if (t) l.lancamento_id = t.id;
+      }
+    }
     const r = await supa(`${base("fin_vale")}?id=eq.${id}`, { method: "PATCH", headers: cab(tok, REP), body: JSON.stringify(l) });
     if (!um(r)) return recusado(res);
     // Enquanto o título está em aberto, acompanha o vale; depois de pago no banco, não se mexe.
@@ -2626,6 +2653,9 @@ async function folhaDoMes(tok, comp, opts) {
   ]);
   const gPor = {}; (gravadas || []).forEach((g) => { gPor[g.funcionario_id] = g; });
   const vPor = vales || {};
+  // Os vales de DESCONTO (falta, cobrança) do mês: não são pagamento, reduzem o que a pessoa vai receber.
+  const descs = await supa(`${base("fin_vale")}?select=funcionario_id,valor&competencia=eq.${comp}&desconto=eq.true`, { headers: cab(tok) }).catch(() => []);
+  const dPor = {}; (descs || []).forEach((v) => { dPor[v.funcionario_id] = (dPor[v.funcionario_id] || 0) + (Number(v.valor) || 0); });
   /* O COMBINADO DE CADA UM (0081) vira salário, comissão e bonificação:
    * o fixo é salário, os bônus são bonificação, o resto (variável,
    * vendas, faixas) é comissão. É sugestão até alguém salvar — a linha
@@ -2649,7 +2679,7 @@ async function folhaDoMes(tok, comp, opts) {
     return {
       funcionario_id: f.id, nome: f.nome, negociador_id: f.negociador_id, gravada: !!g,
       colaborador_id: col ? col.id : null, combinado,
-      salario, comissao, bonificacao, vales: valesSoma,
+      salario, comissao, bonificacao, vales: valesSoma, descontos: Math.round((dPor[f.id] || 0) * 100) / 100,
       liquido: salario + comissao + bonificacao - valesSoma, pago_em: g ? g.pago_em : null,
     };
   });

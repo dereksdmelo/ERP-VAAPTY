@@ -27540,7 +27540,7 @@ function FinFolha({ comp }) {
       <div className="rounded-xl p-4" style={{ background: C.paper, border: `1px solid ${C.line}` }}>
         <div className="flex items-baseline justify-between">
           <span className="text-[12px] font-semibold uppercase tracking-[0.06em]" style={{ color: C.mute }}>Vales descontados em {rotuloMes(comp)}</span>
-          <button onClick={() => setNovoVale({ funcionario_id: d.folha[0] ? d.folha[0].funcionario_id : "", data: hojeEmSP(), valor: "", descricao: "" })} className="text-[13px] font-semibold" style={{ color: C.roxo }}>+ vale</button>
+          <button onClick={() => setNovoVale({ funcionario_id: d.folha[0] ? d.folha[0].funcionario_id : "", data: hojeEmSP(), valor: "", descricao: "", desconto: false })} className="text-[13px] font-semibold" style={{ color: C.roxo }}>+ vale</button>
         </div>
         {novoVale && (
           <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -27549,6 +27549,13 @@ function FinFolha({ comp }) {
             </select>
             <input type="date" className="rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} value={novoVale.data} onChange={(e) => setNovoVale({ ...novoVale, data: e.target.value })} />
             <input className="w-28 rounded-lg border px-2 py-1.5 text-right text-[13px] outline-none" style={{ ...inputSty, fontFamily: F.mono }} inputMode="decimal" placeholder="Valor" value={novoVale.valor} onChange={(e) => setNovoVale({ ...novoVale, valor: e.target.value })} />
+            {/* DESCONTO (0200): falta, cobrança — não sai dinheiro, não vira título a pagar; só abate do que a pessoa recebe. */}
+            <select className="rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} value={novoVale.desconto ? "desconto" : "adiantamento"}
+              onChange={(e) => setNovoVale({ ...novoVale, desconto: e.target.value === "desconto" })}
+              title="Adiantamento: dinheiro que sai antes do pagamento (vira título a pagar). Desconto: falta ou cobrança — só abate da folha.">
+              <option value="adiantamento">adiantamento (sai dinheiro)</option>
+              <option value="desconto">desconto (falta, cobrança)</option>
+            </select>
             <input className="flex-1 rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} placeholder="Motivo (opcional)" value={novoVale.descricao} onChange={(e) => setNovoVale({ ...novoVale, descricao: e.target.value })} />
             <BotaoPrimario onClick={async () => { try { const rv = await fin("vale", null, finJson("POST", { ...novoVale, competencia: comp })); setNovoVale(null); if (rv && rv.aviso) setErro(rv.aviso); carregar(); } catch (e) { setErro(e.message); } }}>Lançar</BotaoPrimario>
             <button onClick={() => setNovoVale(null)} className="text-[13px]" style={{ color: C.mute }}>cancelar</button>
@@ -27560,10 +27567,25 @@ function FinFolha({ comp }) {
               <span className="w-24" style={{ color: C.mute }}>{diaBR(v.data)}</span>
               <span className="flex-1">{v.fin_funcionario ? v.fin_funcionario.nome : "—"}{v.descricao ? <span style={{ color: C.mute }}> · {v.descricao}</span> : null}</span>
               {/* O vale novo é um título a pagar; a Conciliação o liga ao PIX. Os antigos ficam só na Folha. */}
-              <span className="rounded-full px-2 py-px text-[10.5px] font-bold" title={v.titulo ? "Está em Títulos financeiros; concilie com o PIX do extrato." : "Vale antigo: só desconta na Folha, não tem título."}
-                style={v.titulo ? (v.titulo.situacao === "efetivado" ? { background: "#E4F1E8", color: C.verde } : { background: AMARELO.fundo, color: AMARELO.texto }) : { background: C.bg, color: C.mute }}>
-                {v.titulo ? (v.titulo.situacao === "efetivado" ? "pago no banco" : "título a pagar") : "só na folha"}
-              </span>
+              {(() => {
+                const pago = v.titulo && (v.titulo.situacao === "efetivado" || v.titulo.extrato_id);
+                const trocar = async (desconto) => { try { await fin("vale", { id: v.id }, finJson("PATCH", { desconto })); carregar(); } catch (e) { setErro(e.message); } };
+                return (
+                  <>
+                    <span className="rounded-full px-2 py-px text-[10.5px] font-bold"
+                      title={v.desconto ? "Desconto: não sai dinheiro; abate do líquido e da folha prevista." : v.titulo ? "Está em Títulos financeiros; concilie com o PIX do extrato." : "Vale antigo: só desconta na Folha, não tem título."}
+                      style={v.desconto ? { background: "#F1ECF8", color: C.roxo } : pago ? { background: "#E4F1E8", color: C.verde } : v.titulo ? { background: AMARELO.fundo, color: AMARELO.texto } : { background: C.bg, color: C.mute }}>
+                      {v.desconto ? "desconto" : pago ? "pago no banco" : v.titulo ? "título a pagar" : "só na folha"}
+                    </span>
+                    {!pago && (
+                      <button onClick={() => trocar(!v.desconto)} className="text-[11px]" style={{ color: C.mute }}
+                        title={v.desconto ? "Virar adiantamento: nasce o título a pagar" : "Virar desconto: o título a pagar sai"}>
+                        {v.desconto ? "é adiantamento" : "é desconto"}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
               <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>{rs2(v.valor)}</span>
               <button onClick={async () => { try { await fin("vale", { id: v.id }, { method: "DELETE" }); carregar(); } catch (e) { setErro(e.message); } }} className="text-[11px]" style={{ color: C.mute }}>apagar</button>
             </div>
