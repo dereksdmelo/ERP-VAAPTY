@@ -667,6 +667,50 @@ async function shinkaiVenda(req, res, tok) {
   return res.status(200).json({ ok: true, acao: d && d.acao, origem: d && d.origem, avisos, comprador: d && d.comprador ? { nome: d.comprador.nome } : null });
 }
 
+/* ---------------------------------------------------------------
+ * O CLIENTE VENDEU FORA: O CARRO SAI DO SHINKAI (04/12/2026, o Derek:
+ * "quando o carro venda fora ou venda na loja, saia automaticamente do
+ * shinkai").
+ *
+ * O carro lançado na avaliação (decisão 36) ficava ofertado à rede depois
+ * de o cliente vender para outro, e lojista fazia proposta em carro que
+ * não existe mais. A API pública do Shinkai não tem "retirar": o que tira
+ * o carro da oferta é a venda (`/api/public/venda`). Vai como vendido SEM
+ * comprador e sem valor — lá vira "por fora do CRM" —, com o motivo.
+ *
+ * Só sai a ficha que foi ao Shinkai (`veiculo.shinkai_em`) e que NÃO está
+ * no nosso estoque: carro comprado é nosso, e a venda dele segue o
+ * caminho de sempre (`shinkaiVenda`). Chamada pelo `api/atendimento.js`
+ * quando o status vira `vendeu_fora`; nunca derruba o status.
+ * --------------------------------------------------------------- */
+async function tirarDoShinkaiVendeuFora(tok, atendimentoId) {
+  if (!SHINKAI_KEY || !RX_UUID.test(String(atendimentoId || ""))) return { ok: false, motivo: "sem_chave" };
+  const vs = await banco(`${REST("veiculo")}?select=id,placa,shinkai_em,shinkai_status,estoque(id)&atendimento_id=eq.${atendimentoId}&shinkai_em=not.is.null`,
+    { headers: cabecalhos(tok) }).catch(() => []);
+  const fora = (Array.isArray(vs) ? vs : []).filter((v) => v.placa && !(Array.isArray(v.estoque) ? v.estoque.length : v.estoque) && v.shinkai_status !== "vendeu_fora");
+  const feitos = [];
+  for (const v of fora) {
+    let status = 0, d = null;
+    try {
+      const r = await fetch(SHINKAI_VENDA_URL, {
+        method: "POST", headers: { "x-api-key": SHINKAI_KEY, "content-type": "application/json" },
+        body: JSON.stringify({ placa: v.placa, status: "vendido", motivo: "O cliente vendeu o carro por fora (marcado no ERP)." }),
+        signal: AbortSignal.timeout(8000),
+      });
+      status = r.status;
+      const t = await r.text(); try { d = t ? JSON.parse(t) : null; } catch (e) {}
+    } catch (e) { status = 0; }
+    // 404 é carro que não está mais lá: também está fora.
+    const saiu = (status >= 200 && status < 300) || status === 404 || status === 409;
+    if (saiu) {
+      await banco(`${REST("veiculo")}?id=eq.${v.id}`, { method: "PATCH", headers: json(tok),
+        body: JSON.stringify({ shinkai_status: "vendeu_fora" }) }).catch(() => {});
+    }
+    feitos.push({ placa: v.placa, saiu, status, acao: d && d.acao });
+  }
+  return { ok: feitos.every((f) => f.saiu), carros: feitos };
+}
+
 const ZAPSIGN = "https://api.zapsign.com.br/api/v1";
 const ZAP_TOKEN = process.env.ZAPSIGN_TOKEN || "";
 
@@ -2499,3 +2543,4 @@ module.exports.dutAssinadoParaEnvio = dutAssinadoParaEnvio;
 async function entrarSeAssinado(tok, aid) {
   try { await require("./veiculo.js").entrarAoFechar(tok, aid); } catch (e) {}
 }
+module.exports.tirarDoShinkaiVendeuFora = tirarDoShinkaiVendeuFora;

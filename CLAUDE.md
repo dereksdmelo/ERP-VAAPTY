@@ -3781,6 +3781,16 @@ devolve a melhor proposta em espera para a negociação.
 
 **Comissão de indicação não vai** (decisão 57): o carro nunca foi nosso.
 
+**"Vendeu fora" tira o carro do Shinkai (04/12/2026, o Derek: *"quando o carro venda fora ou venda na loja, saia
+automaticamente do shinkai"*).** A venda na loja já ia (o "Confirmar a venda" acima). O que ficava ofertado à rede era
+o carro do Lançamento cujo cliente vendeu para outro. Agora o status `vendeu_fora` — no PATCH, no "encerrar" e no
+"não está mais consignado" — chama `tirarDoShinkaiVendeuFora` (`api/foto.js`): toda ficha do atendimento que foi ao
+Shinkai (`veiculo.shinkai_em`) e não está no nosso estoque vai como `vendido`, sem comprador e com o motivo — **a API
+pública não tem "retirar"**, e a venda é o que tira da oferta; lá ela aparece "por fora do CRM". A ficha fica com
+`shinkai_status = 'vendeu_fora'` (manda uma vez só). Nunca derruba o status. Se o cliente voltar, o carro continua
+vendido lá: reenviar pelo Lançamento, ou pedir ao Mateus um status de retirada de verdade.
+
+
 **O que ficou de fora:** os carros vendidos antes de 20/10/2026. O
 Shinkai lista 43 "vendidos sem registro de pra quem foi"; mandar a
 venda de cada um completaria o registro (`registro_completado`), mas é

@@ -1300,6 +1300,13 @@ async function entrarNoEstoqueAoFechar(tok, id) {
   try { return await require("./veiculo.js").entrarAoFechar(tok, id); }
   catch (e) { return { ok: false, motivo: e.message }; }
 }
+// VENDEU FORA, SAI DO SHINKAI (04/12/2026). A chave do Shinkai mora no
+// api/foto.js (decisão 36); nunca derruba o status.
+async function tirarDoShinkaiSeVendeuFora(tok, id, st) {
+  if (st !== "vendeu_fora") return undefined;
+  try { return await require("./foto.js").tirarDoShinkaiVendeuFora(tok, id); }
+  catch (e) { return { ok: false, motivo: e.message }; }
+}
 // Nome para comparar: sem acento, sem espaço sobrando ("ANDRÉ" = "ANDRE").
 const chaveNome = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 
@@ -1716,7 +1723,8 @@ async function vez(req, res, tok) {
     });
     if (!Array.isArray(d) || !d.length) return res.status(403).json({ erro: "Só quem atende (ou o gerente) encerra este atendimento." });
     const estoque = st === "fechado" ? await entrarNoEstoqueAoFechar(tok, id) : undefined;
-    return res.status(200).json({ ok: true, atendimento: comEmLoja(d[0]), estoque });
+    const shinkai = await tirarDoShinkaiSeVendeuFora(tok, id, st);
+    return res.status(200).json({ ok: true, atendimento: comEmLoja(d[0]), estoque, shinkai });
   }
 
   /* "ESTOU ATENDENDO ESTE" (0106): a pergunta de quem está fora da fila
@@ -4607,7 +4615,8 @@ module.exports = async function handler(req, res) {
         const linha = (Array.isArray(r) ? r[0] : r) || null;
         if (!linha) return res.status(403).json({ erro: "Só quem atende (ou o gerente) muda este atendimento." });
         const estoque = st === "fechado" ? await entrarNoEstoqueAoFechar(tok, aid) : undefined;
-        return res.status(200).json({ ok: true, atendimento: comEmLoja(linha), estoque });
+        const shinkai = await tirarDoShinkaiSeVendeuFora(tok, aid, st);
+        return res.status(200).json({ ok: true, atendimento: comEmLoja(linha), estoque, shinkai });
       }
       const valor = decimal(c.valor);
       const dias = Math.max(1, Math.min(365, Math.round(Number(c.dias) || 0))) || null;
@@ -4765,7 +4774,9 @@ module.exports = async function handler(req, res) {
       // FECHOU, ENTRA NO ESTOQUE (04/11/2026, o Derek). Nunca derruba o
       // status: se falhar, o carro continua na fila do Estoque.
       const estoque = linha.status === "fechado" ? await entrarNoEstoqueAoFechar(tok, id) : undefined;
-      return res.status(200).json({ ok: true, atendimento: salvo, lead_ligado: lead, estoque });
+      // VENDEU FORA, sai do Shinkai (uma vez: a ficha guarda shinkai_status).
+      const shinkai = await tirarDoShinkaiSeVendeuFora(tok, id, linha.status);
+      return res.status(200).json({ ok: true, atendimento: salvo, lead_ligado: lead, estoque, shinkai });
     }
 
     res.setHeader("Allow", "GET, POST, PATCH");
