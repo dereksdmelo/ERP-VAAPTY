@@ -24669,6 +24669,17 @@ function UnirTitulos({ titulos, uniao, aoFechar, aoFeito }) {
   const [vals, setVals] = useState(() => { const o = {}; titulos.forEach((t) => { o[t.id] = centavosBR(Number(t.debito) || 0); }); return o; });
   const [fora, setFora] = useState({});
   const [novos, setNovos] = useState([]);
+  /* ACRESCENTAR UM TÍTULO QUE JÁ EXISTE (04/12/2026, o Derek: "esqueci de acrescentar um título na união, tem como
+   * adicionar mais um sem desfazer ela?"). Os títulos a pagar em aberto que não estão em união nenhuma; o escolhido
+   * entra na lista como os outros (valor corrigível), e "Salvar a união" o põe nela. */
+  const [extras, setExtras] = useState([]);
+  const [busca, setBusca] = useState(null); const [q, setQ] = useState("");
+  const abrirBusca = () => { setBusca("carregando"); fin("titulo").then((x) => setBusca(x.titulos || [])).catch((e) => { setErro(e.message); setBusca(null); }); };
+  const acrescentar = (t) => { setExtras((x) => [...x, t]); setVals((v) => ({ ...v, [t.id]: centavosBR(Number(t.debito) || 0) })); setQ(""); };
+  const todos = [...titulos, ...extras];
+  const candidatos = Array.isArray(busca) ? busca.filter((t) => Number(t.debito) > 0 && !t.uniao_id && !todos.some((x) => x.id === t.id)) : [];
+  const termos = semAcento(q).toLowerCase().split(/\s+/).filter(Boolean);
+  const achados = candidatos.filter((t) => !termos.length || termos.every((w) => semAcento(`${t.descricao || ""} ${nomeDe(t)} ${t.estoque && t.estoque.veiculo ? t.estoque.veiculo.placa : ""} ${centavosBR(Number(t.debito) || 0)}`).toLowerCase().indexOf(w) >= 0)).slice(0, 30);
   const [erro, setErro] = useState(""); const [indo, setIndo] = useState(false);
   const fixo = (t) => /^(compra|venda):/.test(String(t.item_contrato || "")) || String(t.item_contrato || "").indexOf("#") >= 0 || (t.fin_rateio || []).length > 0;
   const textoTudo = `${capa.descricao} ${titulos.map((t) => t.descricao || "").join(" ")}`;
@@ -24676,7 +24687,7 @@ function UnirTitulos({ titulos, uniao, aoFechar, aoFeito }) {
   const novoItem = () => setNovos((x) => [...x, { k: `${Date.now()}${Math.random()}`, descricao: "", valor: "", estoque_id: null,
     categoria_id: catCustoCautelar && /cautelar/i.test(textoTudo) ? catCustoCautelar.id : "" }]);
   const mudaNovo = (k, mud) => setNovos((x) => x.map((n) => (n.k === k ? { ...n, ...mud } : n)));
-  const ativos = titulos.filter((t) => !fora[t.id]);
+  const ativos = todos.filter((t) => !fora[t.id]);
   const total = ativos.reduce((s2, t) => s2 + Math.abs(numeroBR(vals[t.id] || "0")), 0) + novos.reduce((s2, n) => s2 + Math.abs(numeroBR(n.valor || "0")), 0);
   const antes = titulos.reduce((s2, t) => s2 + (Number(t.debito) || 0), 0);
   const unir = async () => {
@@ -24725,12 +24736,13 @@ function UnirTitulos({ titulos, uniao, aoFechar, aoFeito }) {
             <thead><tr>{["", "Item", "Categoria", "Carro", "Valor"].map((h, i) => (
               <th key={i} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em]" style={{ color: C.mute, textAlign: i === 4 ? "right" : "left", borderBottom: `1px solid ${C.line}` }}>{h}</th>))}</tr></thead>
             <tbody>
-              {titulos.map((t) => {
+              {todos.map((t) => {
                 const mudou = Math.abs(Math.abs(numeroBR(vals[t.id] || "0")) - (Number(t.debito) || 0)) >= 0.005;
                 return (
                   <tr key={t.id} style={{ borderBottom: `1px solid ${C.line}`, opacity: fora[t.id] ? 0.45 : 1 }}>
                     <td className="px-2 py-1"><input type="checkbox" checked={!fora[t.id]} onChange={(e) => setFora({ ...fora, [t.id]: !e.target.checked })} title="Fica na união" /></td>
                     <td className="px-2 py-1">{t.descricao || nomeDe(t) || "—"}
+                      {extras.some((x) => x.id === t.id) && <span className="ml-1.5 rounded px-1.5 py-px text-[10.5px] font-bold" style={{ background: "#E4F1E8", color: C.verde }}>entra agora</span>}
                       {t.item_contrato && <span className="block text-[10.5px]" style={{ color: C.roxo }}>{t.atribuido_ao_carro ? "custo do carro" : "contrato do carro"}{mudou && String(t.item_contrato).startsWith("custo:") ? " · o valor novo corrige o custo do carro" : ""}</span>}</td>
                     <td className="px-2 py-1" style={{ color: C.mute }}>{t.fin_categoria ? t.fin_categoria.nome : "sem categoria"}</td>
                     <td className="px-2 py-1" style={{ color: C.mute }}>{t.estoque && t.estoque.veiculo ? t.estoque.veiculo.placa : "—"}</td>
@@ -24765,11 +24777,35 @@ function UnirTitulos({ titulos, uniao, aoFechar, aoFeito }) {
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3 text-[12.5px]">
           <button onClick={novoItem} className="font-semibold" style={{ color: C.roxo }}>+ item que não estava nos títulos</button>
+          {!busca && <button onClick={abrirBusca} className="font-semibold" style={{ color: C.roxo }}>+ título que já existe</button>}
           <span className="ml-auto" style={{ fontVariantNumeric: "tabular-nums" }}>
             Total <b className="text-[15px]">{rs2(total)}</b>
             {Math.abs(total - antes) >= 0.005 && <span className="ml-2" style={{ color: C.mute }}>(antes {rs2(antes)})</span>}
           </span>
         </div>
+        {busca && (
+          <div className="mt-2 rounded-lg p-2" style={{ background: C.bg }}>
+            <div className="flex items-center gap-2">
+              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="procurar título a pagar: descrição, fornecedor, placa ou valor"
+                className="flex-1 rounded border px-2 py-1 text-[12.5px] outline-none" style={inputSty} />
+              <button onClick={() => setBusca(null)} className="text-[12.5px]" style={{ color: C.mute }}>fechar</button>
+            </div>
+            {busca === "carregando" ? <p className="mt-1 text-[12px]" style={{ color: C.mute }}>Carregando os títulos em aberto…</p> : (
+              <div className="mt-1 max-h-60 overflow-y-auto">
+                {achados.map((t) => (
+                  <button key={t.id} onClick={() => acrescentar(t)} className="flex w-full items-baseline gap-2 rounded px-1.5 py-1 text-left text-[12.5px] hover:bg-[#F1ECF8]">
+                    <span className="w-12 shrink-0 text-[11.5px]" style={{ color: C.mute }}>{t.vencimento ? diaBR(t.vencimento) : "—"}</span>
+                    <span className="min-w-0 flex-1">{t.descricao || nomeDe(t) || "—"}
+                      <span style={{ color: C.mute }}>{[nomeDe(t), t.fin_categoria && t.fin_categoria.nome, t.estoque && t.estoque.veiculo && t.estoque.veiculo.placa].filter(Boolean).map((x) => ` · ${x}`).join("")}</span></span>
+                    <span className="whitespace-nowrap font-semibold" style={{ fontVariantNumeric: "tabular-nums" }}>{rs2(Number(t.debito) || 0)}</span>
+                    <span className="font-semibold" style={{ color: C.roxo }}>+ pôr</span>
+                  </button>
+                ))}
+                {!achados.length && <p className="text-[12px]" style={{ color: C.mute }}>{candidatos.length ? "Nada com esse texto." : "Nenhum título a pagar em aberto fora de união."}</p>}
+              </div>
+            )}
+          </div>
+        )}
         <p className="mt-1 text-[11.5px] leading-snug" style={{ color: C.mute }}>
           Item com carro vira custo do carro (no estoque, ou na rentabilidade se já foi vendido) e fica fora do DRE. Item sem carro entra no DRE pela categoria —
           a cautelar que o cliente não pagou e não tem carro vai em 2.03. Depois, pague a união de uma vez: "vincular ao extrato" com a transferência, ou "baixar".
