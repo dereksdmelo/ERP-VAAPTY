@@ -2569,6 +2569,44 @@ async function vale(req, res, tok) {
   return res.status(405).json({ erro: "Use GET, POST, PATCH ou DELETE." });
 }
 
+/* OS VALES DO MÊS, POR PESSOA (04/12/2026, o Derek: os vales pagos pela Conciliação em 19/11 não
+ * apareceram na Folha, e o financeiro lançou de novo). A Folha só lia `fin_vale` — o vale lançado na aba.
+ * O PIX categorizado na Conciliação como "Vale", com a pessoa, não virava vale. Agora conta também a linha
+ * da categoria Vale com a pessoa (paga ou em aberto) que não é de um vale da aba: nem o título que o vale
+ * criou, nem a linha do banco ligada a esse título, nem a que paga um vale da aba ainda em aberto (mesma
+ * pessoa e mesmo valor) — essa é o mesmo vale, contado uma vez. */
+async function valesPorPessoa(tok, comp, fid) {
+  const fp = fid ? `&funcionario_id=eq.${fid}` : "";
+  const [vales, cats] = await Promise.all([
+    supa(`${base("fin_vale")}?select=funcionario_id,valor,lancamento_id&competencia=eq.${comp}${fp}`, { headers: cab(tok) }),
+    supa(`${base("fin_categoria")}?select=id&nome=eq.Vale`, { headers: cab(tok) }).catch(() => []),
+  ]);
+  const por = {};
+  (vales || []).forEach((v) => { por[v.funcionario_id] = (por[v.funcionario_id] || 0) + (Number(v.valor) || 0); });
+  const catIds = (cats || []).map((c) => c.id);
+  if (!catIds.length) return por;
+  const tids = (vales || []).map((v) => v.lancamento_id).filter(Boolean);
+  const [linhas, tits] = await Promise.all([
+    supa(`${base("fin_lancamento")}?select=id,funcionario_id,debito,credito,situacao&categoria_id=in.(${catIds.join(",")})` +
+      `&funcionario_id=not.is.null&situacao=in.(aberto,efetivado)&competencia=eq.${comp}${fp}&limit=2000`, { headers: cab(tok) }).catch(() => []),
+    tids.length ? supa(`${base("fin_lancamento")}?select=id,situacao,extrato_id&id=in.(${tids.join(",")})`, { headers: cab(tok) }).catch(() => []) : Promise.resolve([]),
+  ]);
+  const cobertas = new Set(tids);
+  const titPor = {}; (tits || []).forEach((t) => { titPor[t.id] = t; if (t.extrato_id) cobertas.add(t.extrato_id); });
+  // Vales da aba cujo título ainda está em aberto: a linha do banco de mesma pessoa e valor é o pagamento dele.
+  const abertos = (vales || []).filter((v) => v.lancamento_id && titPor[v.lancamento_id] && titPor[v.lancamento_id].situacao === "aberto")
+    .map((v) => ({ fid: v.funcionario_id, valor: Number(v.valor) || 0, usado: false }));
+  (linhas || []).forEach((l) => {
+    if (cobertas.has(l.id)) return;
+    const v = Math.round(((Number(l.debito) || 0) - (Number(l.credito) || 0)) * 100) / 100;
+    if (!v) return;
+    const par = l.situacao === "efetivado" && abertos.find((a) => !a.usado && a.fid === l.funcionario_id && Math.abs(a.valor - v) < 0.005);
+    if (par) { par.usado = true; return; }
+    por[l.funcionario_id] = (por[l.funcionario_id] || 0) + v;
+  });
+  return por;
+}
+
 /**
  * A folha do mês: uma linha por funcionário ativo, mesmo sem nada
  * gravado ainda. Vales vêm somados dos lançados para a competência;
@@ -2581,12 +2619,12 @@ async function folhaDoMes(tok, comp, opts) {
     const [funcs, gravadas, vales, colabs, proj] = await Promise.all([
     supa(`${base("fin_funcionario")}?select=*&order=nome.asc`, { headers: cab(tok) }),
     supa(`${base("fin_folha")}?select=*&competencia=eq.${comp}`, { headers: cab(tok) }),
-    supa(`${base("fin_vale")}?select=funcionario_id,valor&competencia=eq.${comp}`, { headers: cab(tok) }),
+    valesPorPessoa(tok, comp),
     supa(`${base("colaborador")}?select=id,nome_completo,fin_funcionario_id,desligado_em,inicio_em`, { headers: cab(tok) }).catch(() => []),
     projecaoRemuneracao(tok, comp, opts).catch(() => null),
   ]);
   const gPor = {}; (gravadas || []).forEach((g) => { gPor[g.funcionario_id] = g; });
-  const vPor = {}; (vales || []).forEach((v) => { vPor[v.funcionario_id] = (vPor[v.funcionario_id] || 0) + (Number(v.valor) || 0); });
+  const vPor = vales || {};
   /* O COMBINADO DE CADA UM (0081) vira salário, comissão e bonificação:
    * o fixo é salário, os bônus são bonificação, o resto (variável,
    * vendas, faixas) é comissão. É sugestão até alguém salvar — a linha
@@ -2670,8 +2708,7 @@ async function folha(req, res, tok) {
     if (!c) return res.status(400).json({ erro: "Corpo vazio ou fora do formato JSON." });
     const fid = idOuNulo(c.funcionario_id);
     if (!fid) return res.status(400).json({ erro: "funcionario_id inválido." });
-    const vales = await supa(`${base("fin_vale")}?select=valor&funcionario_id=eq.${fid}&competencia=eq.${comp}`, { headers: cab(tok) });
-    const valesSoma = (vales || []).reduce((t, v) => t + (Number(v.valor) || 0), 0);
+    const valesSoma = (await valesPorPessoa(tok, comp, fid))[fid] || 0;
     const salario = decimal(c.salario) || 0, comissao = decimal(c.comissao) || 0, bonificacao = decimal(c.bonificacao) || 0;
     const linha = {
       funcionario_id: fid, competencia: comp, salario, comissao, bonificacao, vales: valesSoma,
