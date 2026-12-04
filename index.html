@@ -16923,6 +16923,9 @@ function TelaEstoque({ perfil, comp, mes, modo, aoAbrir }) {
   const [filaAberta, setFilaAberta] = useState(false);
   const [importando, setImportando] = useState(false);
   const eGerente = !!(perfil && perfil.papel === "gerente");
+  // Cadastrar à mão (04/12/2026): carro sem atendimento, pelo gerente ou pelo financeiro.
+  const podeCadastrar = !!(perfil && (perfil.papel === "gerente" || perfil.financeiro));
+  const [cadastrando, setCadastrando] = useState(false);
   const [limpando, setLimpando] = useState(false);
   // O PACOTE (08/11/2026): vários carros do pátio oferecidos juntos.
   const [pacote, setPacote] = useState(false);
@@ -17182,12 +17185,22 @@ function TelaEstoque({ perfil, comp, mes, modo, aoAbrir }) {
             {visivel.length} carro{visivel.length > 1 ? "s" : ""} · custo {brl(soma.custo)}
           </span>
         )}
+        {!soRentab && podeCadastrar && !cadastrando && (
+          <button onClick={() => setCadastrando(true)} className="ml-auto rounded-md px-3 py-1 text-[12px] font-semibold"
+            style={{ background: C.roxo, color: "#fff" }}>
+            + Cadastrar carro
+          </button>
+        )}
         {eGerente && !importando && (
-          <button onClick={() => setImportando(true)} className="ml-auto text-[12px] font-semibold" style={{ color: C.roxo }}>
+          <button onClick={() => setImportando(true)} className={`${podeCadastrar && !soRentab ? "" : "ml-auto "}text-[12px] font-semibold`} style={{ color: C.roxo }}>
             importar planilha
           </button>
         )}
       </div>
+
+      {cadastrando && <CadastrarCarro aoFechar={() => setCadastrando(false)}
+        aoCriar={(novo) => { setCadastrando(false); setAbrindo(novo.id); }}
+        aoAbrirExistente={(id) => { setCadastrando(false); setAbrindo(id); }} />}
 
       {importando && <ImportarRentabilidade aoTerminar={() => { setImportando(false); carregar(); }} />}
 
@@ -17689,11 +17702,12 @@ function NegociacaoDoCarro({ e, aoAbrir }) {
         {linha("Atendido em", a && a.data ? diaBR(a.data) : "")}
         {linha("Como chegou", origem)}
         {linha("Prospecção", (a && a.prospec) || e.prospector || "")}
+        {linha("Comprado de", e.comprado_de || "")}
         {linha("Cliente pedia", a && a.pretensao ? brl(a.pretensao) : "")}
         {linha("Fechou por", Number(e.valor_compra) > 0 ? `${brl(e.valor_compra)}${e.compra_provisoria ? " (provisório)" : ""}` : "")}
         {linha("Contrato", a && a.contrato_assinado_em ? `assinado em ${diaBR(String(a.contrato_assinado_em).slice(0, 10))}` : a ? "não assinado pelo ZapSign" : "")}
         {linha("Atendimento", status)}
-        {!a && <p className="text-[12px]" style={{ color: C.mute }}>Carro sem atendimento ligado (veio da planilha): só o que o estoque guarda.</p>}
+        {!a && <p className="text-[12px]" style={{ color: C.mute }}>Carro sem atendimento ligado (cadastrado à mão ou veio da planilha): só o que o estoque guarda.</p>}
       </div>
     </div>
   );
@@ -17734,6 +17748,90 @@ function ObsDoCarro({ e, aoMudou }) {
           onBlur={() => { if (obs.trim() !== (e.obs_interna || "")) gravar({ obs_interna: obs.trim() || null }); }}
           className="mt-2 w-full rounded border px-2 py-1.5 text-[13px] outline-none" style={{ borderColor: C.line }} />
       )}
+    </div>
+  );
+}
+
+/* CADASTRAR CARRO À MÃO (04/12/2026, o Derek: "cadastrar um carro no estoque à mão, sem atendimento, e atribuir
+ * custos e receitas a ele"). Cria a ficha do veículo e a linha do pátio (`?recurso=estoque&acao=cadastrar`) e
+ * abre a ficha do carro, onde os custos e as receitas se lançam como em qualquer outro. Placa já no pátio é
+ * recusada, com o atalho para o carro que está lá. */
+function CadastrarCarro({ aoFechar, aoCriar, aoAbrirExistente }) {
+  const [d, setD] = useState({ placa: "", marca_modelo: "", ano: "", km: "", fipe: "", valor_compra: "",
+    entrou_em: hojeEmSP(), comprado_de: "", negociador_nome: "", meio_alcance: "", observacoes: "" });
+  const [negs, setNegs] = useState([]);
+  const [indo, setIndo] = useState(false);
+  const [erro, setErro] = useState("");
+  const [existente, setExistente] = useState(null);
+  useEffect(() => { listarNegociadores().then((l) => setNegs(l || [])).catch(() => {}); }, []);
+  const m = (k) => (ev) => setD({ ...d, [k]: ev.target.value });
+  const placa = String(d.placa).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const falta = !RX_PLACA.test(placa) ? "a placa" : !d.marca_modelo.trim() ? "a marca e o modelo" : String(d.valor_compra).trim() === "" ? "o valor de compra" : "";
+  const salvar = async () => {
+    if (falta) { setErro(`Falta ${falta}.`); return; }
+    setIndo(true); setErro(""); setExistente(null);
+    try {
+      const r = await fetchAut("/api/veiculo?recurso=estoque&acao=cadastrar", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...d, placa, fipe: numeroBR(d.fipe) || null, valor_compra: numeroBR(d.valor_compra) }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { setErro(j.erro || "Não consegui cadastrar."); if (j.id) setExistente(j.id); setIndo(false); return; }
+      aoCriar(j.estoque);
+    } catch (ex) { setErro(ex.message); setIndo(false); }
+  };
+  const campo = (rot, k, extra = {}) => (
+    <label className="block text-[12px]" style={{ color: C.mute }}>{rot}
+      <input value={d[k]} onChange={m(k)} {...extra}
+        className="mt-0.5 w-full rounded-md border px-2.5 py-1.5 text-[13.5px] outline-none" style={{ borderColor: C.line, color: C.ink, background: "#fff" }} />
+    </label>
+  );
+  return (
+    <div className="my-3 rounded-lg p-4" style={{ background: C.paper, border: `1px solid ${C.line}` }}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[14px] font-semibold">Cadastrar carro no estoque</span>
+        <button onClick={aoFechar} className="text-[12px]" style={{ color: C.mute }}>fechar</button>
+      </div>
+      <p className="mt-1 text-[12px]" style={{ color: C.mute }}>
+        Carro sem atendimento: entra no pátio com o valor de compra digitado. Depois de salvar, a ficha do carro abre — os custos e as receitas se lançam lá.
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        {campo("Placa *", "placa", { placeholder: "ABC1D23", autoFocus: true })}
+        {campo("Marca e modelo *", "marca_modelo", { placeholder: "VW GOL 1.0" })}
+        {campo("Ano", "ano", { placeholder: "2019/2020" })}
+        {campo("KM", "km", { inputMode: "numeric" })}
+        {campo("FIPE", "fipe", { inputMode: "decimal" })}
+        {campo("Valor de compra *", "valor_compra", { inputMode: "decimal" })}
+        {campo("Data de entrada", "entrou_em", { type: "date" })}
+        {campo("Comprado de (quem vendeu)", "comprado_de")}
+        <label className="block text-[12px]" style={{ color: C.mute }}>Negociador
+          <select value={d.negociador_nome} onChange={m("negociador_nome")}
+            className="mt-0.5 w-full rounded-md border px-2.5 py-1.5 text-[13.5px] outline-none" style={{ borderColor: C.line, color: C.ink, background: "#fff" }}>
+            <option value="">—</option>
+            {negs.filter((n) => n.ativo !== false).map((n) => <option key={n.id || n.nome} value={n.nome}>{n.nome}</option>)}
+          </select>
+        </label>
+        <label className="block text-[12px]" style={{ color: C.mute }}>Meio de alcance
+          <select value={d.meio_alcance} onChange={m("meio_alcance")}
+            className="mt-0.5 w-full rounded-md border px-2.5 py-1.5 text-[13.5px] outline-none" style={{ borderColor: C.line, color: C.ink, background: "#fff" }}>
+            <option value="">—</option>
+            {ORIGENS.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+          </select>
+        </label>
+        <div className="sm:col-span-2">{campo("Observação", "observacoes")}</div>
+      </div>
+      {erro && (
+        <p className="mt-2 text-[12.5px]" style={{ color: C.laranja }}>
+          {erro} {existente && <button onClick={() => aoAbrirExistente(existente)} className="font-semibold underline" style={{ color: C.roxo }}>abrir o carro que está no pátio</button>}
+        </p>
+      )}
+      <div className="mt-3 flex gap-2">
+        <button onClick={salvar} disabled={indo} className="rounded-md px-4 py-2 text-[13px] font-semibold"
+          style={{ background: C.roxo, color: "#fff", opacity: indo || falta ? 0.55 : 1 }}>
+          {indo ? "Cadastrando…" : "Cadastrar e abrir a ficha"}
+        </button>
+        <button onClick={aoFechar} className="rounded-md border px-3 text-[12.5px]" style={{ borderColor: C.line, color: C.mute }}>cancelar</button>
+      </div>
     </div>
   );
 }

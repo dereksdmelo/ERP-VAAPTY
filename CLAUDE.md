@@ -4618,6 +4618,15 @@ Amanda não achou o tipo dentro do menu e já tinha lançado as etiquetas como c
 DESFEITA fica baixada, não volta ao pátio; e a indicação sem ficha pega a ficha do carro do atendimento (o Freemont
 FMO5E53 saía sem placa na Rentabilidade, e foi ligado à mão).
 
+**O carro se cadastra à mão (0200, 04/12/2026, o Derek: *"cadastrar um carro no estoque à mão (sem atendimento) e
+atribuir custos e receitas a ele"*).** "+ Cadastrar carro", no Estoque (gerente ou financeiro): placa, marca/modelo,
+ano, KM, FIPE, valor de compra, data de entrada, de quem comprou (`estoque.comprado_de`), negociador e meio de alcance.
+`?recurso=estoque&acao=cadastrar` (`api/veiculo.js`) cria uma ficha de `veiculo` nova, sem atendimento, e a linha do
+pátio com `compra_manual`; placa já no pátio é recusada (com o atalho para o carro). A ficha abre em seguida, e os
+custos e receitas se lançam nela como em qualquer carro. Os títulos nascem pela mesma `sincronizarTitulosDoCarro`
+(entrada antes de 01/11/2026 não gera a compra, como sempre); o "Pagar ao cliente" leva o `comprado_de` quando não há
+atendimento.
+
 **A margem aparece antes de confirmar a venda**, e é de propósito: é a
 última chance de ver que o carro está saindo no prejuízo.
 

@@ -553,6 +553,48 @@ async function estoque(req, res, tok) {
     return res.status(200).json({ ok: true, estoque_id: estoqueId });
   }
 
+  /* CADASTRAR À MÃO (04/12/2026, o Derek: "cadastrar um carro no estoque à mão, sem atendimento, e atribuir
+   * custos e receitas a ele"). Cria a ficha do `veiculo` (sem atendimento, como a do importado) e a linha do
+   * estoque no pátio; custos e receitas se lançam depois na ficha do carro. A compra é digitada: `compra_manual`,
+   * para o check list nunca mexer nela. Só gerente ou financeiro. */
+  if (req.method === "POST" && String(req.query.acao || "") === "cadastrar") {
+    const c = await corpoDe(req);
+    if (!c) return res.status(400).json({ erro: "Corpo vazio ou fora do formato JSON." });
+    const pode = await supa(`${URL_BASE}/rest/v1/rpc/e_financeiro`, { method: "POST", headers: cabecalhos(tok, { "Content-Type": "application/json" }), body: "{}" }).catch(() => false);
+    if (pode !== true) return res.status(403).json({ erro: "Só o gerente ou o financeiro cadastra carro à mão." });
+    const placa = normalizarPlaca(c.placa);
+    if (!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa)) return res.status(400).json({ erro: "Placa inválida." });
+    const modelo = texto(c.marca_modelo);
+    if (!modelo) return res.status(400).json({ erro: "Informe a marca e o modelo." });
+    const compra = decimal(c.valor_compra);
+    if (!(compra >= 0) || compra === null) return res.status(400).json({ erro: "Informe o valor de compra." });
+    const mesma = await supa(`${base("estoque")}?select=id,veiculo!inner(placa)&situacao=eq.em_estoque` +
+      `&veiculo.placa=eq.${encodeURIComponent(placa)}&limit=1`, { headers: cab });
+    if ((mesma || []).length) return res.status(409).json({ erro: `O ${placa} já está no pátio.`, id: mesma[0].id });
+    const v = ((await supa(base("veiculo"), {
+      method: "POST", headers: cabecalhos(tok, { Prefer: "return=representation" }),
+      body: JSON.stringify({ placa, marca_modelo: modelo, ...anos(c.ano), km_atual: inteiro(c.km), km_entrada: inteiro(c.km),
+        fipe_valor: decimal(c.fipe), status: "comprado" }),
+    })) || [])[0];
+    if (!v) return res.status(403).json({ erro: "O banco recusou a ficha do carro." });
+    const linha = {
+      veiculo_id: v.id, natureza: "compra", situacao: "em_estoque", valor_compra: compra, compra_manual: true,
+      comprado_de: texto(c.comprado_de), negociador_nome: texto(c.negociador_nome), meio_alcance: texto(c.meio_alcance),
+      observacoes: texto(c.observacoes),
+    };
+    if (dataISO(c.entrou_em)) linha.entrou_em = c.entrou_em;
+    const novo = ((await supa(base("estoque"), {
+      method: "POST", headers: cabecalhos(tok, { Prefer: "return=representation" }), body: JSON.stringify(linha),
+    })) || [])[0];
+    if (!novo) {
+      await supa(`${base("veiculo")}?id=eq.${v.id}`, { method: "DELETE", headers: cab }).catch(() => {});
+      return res.status(403).json({ erro: "O banco recusou a entrada no estoque." });
+    }
+    await titulosDoCarro(tok, novo.id);
+    const completo = await supa(`${base("estoque")}?select=${CAMPOS_ESTOQUE}&id=eq.${novo.id}`, { headers: cab });
+    return res.status(201).json({ ok: true, estoque: (completo || [])[0] || novo });
+  }
+
   if (req.method === "POST") {
     const c = await corpoDe(req);
     if (!c) return res.status(400).json({ erro: "Corpo vazio ou fora do formato JSON." });

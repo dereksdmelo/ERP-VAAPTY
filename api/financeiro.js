@@ -1275,7 +1275,7 @@ async function sincronizarTitulosDoCarro(tok, estoqueId, forcar) {
   const id = idOuNulo(estoqueId);
   if (!id) return { ok: false };
   const [e, existentes, catNeg] = await Promise.all([
-    supa(`${base("estoque")}?select=id,situacao,natureza,descricao_carro,entrou_em,vendido_em,valor_compra,valor_venda,` +
+    supa(`${base("estoque")}?select=id,situacao,natureza,descricao_carro,comprado_de,entrou_em,vendido_em,valor_compra,valor_venda,` +
       `veiculo(placa,marca_modelo),comprador(nome),atendimento(cliente_nome),estoque_custo(id,tipo,descricao,previsto,realizado)&id=eq.${id}`,
       { headers: cab(tok) }).then(um),
     supa(`${base("fin_lancamento")}?select=id,situacao,item_contrato,debito,credito,vencimento,competencia,descricao` +
@@ -1304,7 +1304,8 @@ async function sincronizarTitulosDoCarro(tok, estoqueId, forcar) {
   const doCorteVenda = forcar || temVenda || (vendeu && vendeu >= CORTE_TITULOS);
   const v = e.veiculo || { marca_modelo: e.descricao_carro };
   const carro = [v.marca_modelo, v.placa].filter(Boolean).join(" ");
-  const cliente = e.atendimento && e.atendimento.cliente_nome;
+  // Carro cadastrado à mão no Estoque (0200) não tem atendimento: quem vendeu fica no próprio carro.
+  const cliente = (e.atendimento && e.atendimento.cliente_nome) || e.comprado_de || null;
   const comp = (d) => competenciaDe(d) || competenciaDe(hojeAqui());
   const TIPO = { quitacao: "quitacao", debitos: "debitos" };
   const quer = [];
