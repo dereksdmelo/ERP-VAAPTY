@@ -60,6 +60,8 @@ const dataISO = (v) => {
 };
 const hojeAqui = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 const competenciaDe = (v) => { const d = dataISO(v); return d ? `${d.slice(0, 8)}01` : null; };
+// O primeiro dia do mês seguinte a uma competência ("2026-10-01" → "2026-11-01").
+const proximoMes = (comp) => { const y = Number(comp.slice(0, 4)), m = Number(comp.slice(5, 7)); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`; };
 const fimDoMes = (comp) => {
   const [a, m] = comp.split("-").map(Number);
   const u = new Date(Date.UTC(a, m, 0)).getUTCDate();
@@ -1091,8 +1093,8 @@ async function dreDetalhe(req, res, tok, comp) {
   const sem = cid === "sem";
   if (!sem && !idOuNulo(cid)) return res.status(400).json({ erro: "categoria_id inválido." });
   const [lanc, fixas] = await Promise.all([
-    supa(`${base("fin_lancamento")}?select=id,data,vencimento,competencia,descricao,debito,credito,situacao,categoria_id,observacao,` +
-      `fin_conta(nome),fin_favorecido(nome),fin_funcionario(nome),fin_rateio(valor,categoria_id,estoque_id,tipo_negociacao,funcionario_id)` +
+    // O título inteiro (CAMPOS_LANC): a janela de editar do DRE é a mesma dos Títulos financeiros.
+    supa(`${base("fin_lancamento")}?select=${CAMPOS_LANC}` +
       `&situacao=in.(aberto,efetivado)&competencia=eq.${comp}${filtroCentro(req.query.centro)}&order=data.asc.nullslast&limit=10000`, { headers: cab(tok) }),
     sem || filtroCentro(req.query.centro) ? Promise.resolve(null) : fixasDoMes(tok, comp).catch(() => null),
   ]);
@@ -1105,7 +1107,7 @@ async function dreDetalhe(req, res, tok, comp) {
       situacao: l.situacao, valor, total: (Number(l.credito) || 0) - (Number(l.debito) || 0),
       repartido: Array.isArray(l.fin_rateio) && l.fin_rateio.length > 0, categoria_id: l.categoria_id,
       conta: l.fin_conta ? l.fin_conta.nome : null, favorecido: l.fin_favorecido ? l.fin_favorecido.nome : null,
-      funcionario: l.fin_funcionario ? l.fin_funcionario.nome : null });
+      funcionario: l.fin_funcionario ? l.fin_funcionario.nome : null, titulo: l });
   });
   const efetivado = itens.filter((x) => x.situacao === "efetivado").reduce((t, x) => t + x.valor, 0);
   const aberto = itens.filter((x) => x.situacao === "aberto").reduce((t, x) => t + x.valor, 0);
@@ -1550,8 +1552,14 @@ async function contasFixas(req, res, tok) {
     const d = await fixasDoMes(tok, comp);
     const fim = fimDoMes(comp);
     const novos = d.contas.filter((x) => x.ativo && !x.titulo).map((x) => {
-      const dia = String(Math.min(Number(x.dia_vencimento) || 10, Number(fim.slice(8, 10)))).padStart(2, "0");
-      const venc = `${comp.slice(0, 8)}${dia}`;
+      /* VENCE NO MÊS SEGUINTE (0199, 04/12/2026, o Derek: o aluguel de outubro é pago em novembro). O título
+       * de outubro nascia vencendo em 08/10, e o pagamento de 09/11 casava sozinho com o título de NOVEMBRO
+       * (vencimento 08/11), levando o aluguel de outubro para o DRE de novembro. A competência continua a do
+       * mês; só o vencimento vai para o mês seguinte. */
+      const mesV = x.vence_mes_seguinte ? proximoMes(comp) : comp;
+      const fimV = fimDoMes(mesV);
+      const dia = String(Math.min(Number(x.dia_vencimento) || 10, Number(fimV.slice(8, 10)))).padStart(2, "0");
+      const venc = `${mesV.slice(0, 8)}${dia}`;
       return { conta_id: x.conta_id || null, data: venc, competencia: comp, categoria_id: x.categoria_id || null,
         descricao: x.nome, favorecido: x.favorecido || null, debito: x.estimativa, credito: 0,
         situacao: "aberto", vencimento: venc, origem: "conta_fixa", conta_fixa_id: x.id, centro_custo_id: x.centro_custo_id || null,
@@ -1584,12 +1592,27 @@ async function contasFixas(req, res, tok) {
     if (c.dia_vencimento !== undefined) linha.dia_vencimento = Math.min(31, Math.max(1, Math.trunc(Number(c.dia_vencimento) || 10)));
     if (c.ativo !== undefined) linha.ativo = !!c.ativo;
     if (c.valor_livre !== undefined) linha.valor_livre = !!c.valor_livre;
+    if (c.vence_mes_seguinte !== undefined) linha.vence_mes_seguinte = !!c.vence_mes_seguinte;
     if (c.observacao !== undefined) linha.observacao = texto(c.observacao);
     if (c.centro_custo_id !== undefined) linha.centro_custo_id = idOuNulo(c.centro_custo_id);
     if (req.method === "POST" && !linha.nome) return res.status(400).json({ erro: "Dê um nome à conta." });
     const r = await supa(req.method === "POST" ? base("fin_conta_fixa") : `${base("fin_conta_fixa")}?id=eq.${id}`,
       { method: req.method, headers: cab(tok, REP), body: JSON.stringify(linha) });
     if (!um(r)) return recusado(res);
+    /* Marcar ou desmarcar "vence no mês seguinte", ou mudar o dia, leva junto o vencimento dos títulos dela
+     * ainda em aberto — senão o próximo pagamento casaria de novo com o título do mês errado. */
+    if (id && (linha.vence_mes_seguinte !== undefined || linha.dia_vencimento !== undefined)) {
+      const cf = um(r);
+      const abertos = await supa(`${base("fin_lancamento")}?select=id,competencia&conta_fixa_id=eq.${id}&situacao=eq.aberto`, { headers: cab(tok) }).catch(() => []) || [];
+      for (const t of abertos) {
+        const comp = String(t.competencia).slice(0, 10);
+        const mesV = cf.vence_mes_seguinte ? proximoMes(comp) : comp;
+        const dia = String(Math.min(Number(cf.dia_vencimento) || 10, Number(fimDoMes(mesV).slice(8, 10)))).padStart(2, "0");
+        const venc = `${mesV.slice(0, 8)}${dia}`;
+        await supa(`${base("fin_lancamento")}?id=eq.${t.id}&situacao=eq.aberto`, { method: "PATCH", headers: cab(tok),
+          body: JSON.stringify({ vencimento: venc, data: venc }) }).catch(() => null);
+      }
+    }
     return res.status(200).json({ ok: true, conta: um(r) });
   }
   res.setHeader("Allow", "GET, POST, PATCH");

@@ -22005,6 +22005,11 @@ function FinContasFixas({ comp }) {
       <label className="flex items-center gap-1 text-[12px]" style={{ color: C.mute }}>dia
         <input className={`${sel} w-12 text-center`} style={inputSty} inputMode="numeric" value={c.dia_vencimento || ""} onChange={(e) => mudar({ dia_vencimento: e.target.value })} />
       </label>
+      <label className="flex items-center gap-1 text-[12px]" style={{ color: C.mute }}
+        title="O aluguel de outubro vence em novembro: o título de outubro nasce com vencimento no mês seguinte, e o pagamento de novembro cai em outubro no DRE.">
+        <input type="checkbox" checked={!!c.vence_mes_seguinte} onChange={(e) => mudar({ vence_mes_seguinte: e.target.checked })} />
+        vence no mês seguinte
+      </label>
       <select className={sel} style={inputSty} value={c.categoria_id || ""} onChange={(e) => mudar({ categoria_id: e.target.value || null })}>
         <option value="">categoria…</option>{cats.map((k) => <option key={k.id} value={k.id}>{rotCat(k)}</option>)}
       </select>
@@ -22050,7 +22055,7 @@ function FinContasFixas({ comp }) {
                     ? <>{rs2(c.estimativa)}<div className="text-[11px]" style={{ color: C.mute }}>{c.meses_historico ? `média de ${c.meses_historico} ${c.meses_historico === 1 ? "mês pago" : "meses pagos"}` : "estimativa do cadastro"}</div></>
                     : rs2(c.valor)}
                 </td>
-                <td className="px-2 py-1.5 text-[12.5px]">dia {c.dia_vencimento}</td>
+                <td className="px-2 py-1.5 text-[12.5px]">dia {c.dia_vencimento}{c.vence_mes_seguinte ? <div className="text-[11px]" style={{ color: C.mute }}>do mês seguinte</div> : null}</td>
                 <td className="px-2 py-1.5 text-[12.5px]" style={{ color: c.fin_categoria ? C.ink : C.laranja }}>{c.fin_categoria ? c.fin_categoria.nome : "sem categoria"}</td>
                 <td className="px-2 py-1.5 text-[12.5px]">
                   {!c.titulo ? <span style={{ color: C.mute }}>não gerado</span>
@@ -25972,20 +25977,11 @@ function FolhaProjetada({ comp }) {
  * um ✎ que mostra os campos de correção (categoria e competência) naquele título. */
 function DetalheDRE({ comp, linha, aoMudou, centro }) {
   const [d, setD] = useState(null); const [erro, setErro] = useState("");
-  const [cats] = useCategoriasFin(true);
   const [mexido, setMexido] = useState({});
   const [editando, setEditando] = useState(null);
   const ler = () => fin("dre", { competencia: comp, acao: "detalhe", categoria_id: linha.id || "sem", ...(centro ? { centro } : {}) })
     .then((x) => { setD(x); setErro(""); }).catch((e) => setErro(e.message));
   useEffect(() => { setD(null); ler(); }, [comp, linha.id, centro]);
-  const mudar = async (it, mud) => {
-    try {
-      await fin("lancamento", { id: it.id }, finJson("PATCH", mud));
-      setMexido((m) => ({ ...m, [it.id]: true }));
-      aoMudou && aoMudou();
-      ler();
-    } catch (e) { setErro(e.message); }
-  };
   const itens = d ? d.itens.slice().sort((a, b) => (a.situacao === b.situacao ? Math.abs(b.valor) - Math.abs(a.valor) : a.situacao === "efetivado" ? -1 : 1)) : [];
   const etiqueta = (it) => it.situacao === "efetivado"
     ? <span className="rounded-full px-2 py-px text-[10.5px] font-bold" style={{ background: "#E4F1E8", color: C.verde }}>banco</span>
@@ -26008,27 +26004,13 @@ function DetalheDRE({ comp, linha, aoMudou, centro }) {
                     <span style={{ color: C.mute }}> · {[it.favorecido, it.funcionario, it.conta].filter(Boolean).join(" · ")}</span>
                   )}{" "}
                   {etiqueta(it)}
-                  {it.repartido && <span className="text-[11px]" style={{ color: AMARELO.texto }}> · repartido: só esta parte (R$ {rs2(Math.abs(it.valor))} de {rs2(Math.abs(it.total))}) — corrija em Lançamentos</span>}
+                  {it.repartido && <span className="text-[11px]" style={{ color: AMARELO.texto }}> · repartido: só esta parte (R$ {rs2(Math.abs(it.valor))} de {rs2(Math.abs(it.total))}) — as partes se corrigem na Conciliação</span>}
                   {it.observacao && <span className="text-[11px]" style={{ color: C.mute }}> · obs: {it.observacao}</span>}
                 </span>
                 <span className="whitespace-nowrap font-semibold" style={{ fontVariantNumeric: "tabular-nums", color: it.valor < 0 ? C.laranja : C.verde }}>{rs2(it.valor)}</span>
-                {!it.repartido ? (
-                  <button onClick={() => setEditando(editando === it.id ? null : it.id)} title="Corrigir categoria ou competência deste título"
-                    className="rounded px-1.5 text-[12px]" style={{ border: `1px solid ${C.line}`, color: C.mute }}>✎</button>
-                ) : <span className="w-6" />}
+                <button onClick={() => setEditando(it)} title="Abrir o título para editar: valor, competência, vencimento, categoria, conta, pessoa…"
+                  className="rounded px-1.5 text-[12px]" style={{ border: `1px solid ${C.line}`, color: C.mute }}>✎</button>
               </div>
-              {editando === it.id && !it.repartido && (
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-14 text-[11.5px]">
-                  <select className="rounded border px-1 py-0.5 outline-none" style={inputSty} value={it.categoria_id || ""}
-                    onChange={(e) => mudar(it, { categoria_id: e.target.value || null })} title="Mudar a categoria">
-                    <option value="">sem categoria</option>
-                    {cats.map((c) => <option key={c.id} value={c.id}>{rotCat(c)}</option>)}
-                  </select>
-                  <input type="month" className="rounded border px-1 py-0.5 outline-none" style={inputSty} defaultValue={String(it.competencia || "").slice(0, 7)}
-                    title="Competência: o mês a que a despesa pertence"
-                    onBlur={(e) => { const v = e.target.value; if (v && v !== String(it.competencia || "").slice(0, 7)) mudar(it, { competencia: `${v}-01` }); }} />
-                </div>
-              )}
             </div>
           ))}
           {!!(d.fixas_sem_titulo || []).length && (
@@ -26049,6 +26031,8 @@ function DetalheDRE({ comp, linha, aoMudou, centro }) {
           )}
         </>
       )}
+      {editando && <EditarTitulo titulo={editando.titulo || editando} aoFechar={() => setEditando(null)}
+        aoMudou={() => { setMexido((m) => ({ ...m, [editando.id]: true })); aoMudou && aoMudou(); ler(); }} />}
     </div>
   );
 }
