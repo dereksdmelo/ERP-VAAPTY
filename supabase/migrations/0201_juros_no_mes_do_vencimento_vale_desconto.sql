@@ -1,4 +1,4 @@
--- 0200 (04/12/2026, o Derek) - duas coisas da folha e do DRE.
+-- 0201 (04/12/2026, o Derek) - duas coisas da folha e do DRE.
 --
 -- 1. O JURO VAI PARA O MES EM QUE E PAGO. O juro do socio rende sobre o saldo do fim de novembro e vence
 --    em 05/12; nascia com competencia 11/2026 e aparecia no DRE de novembro. O Derek: "o juros joga pra
@@ -46,7 +46,7 @@ begin
     venc := ref;
     devido := hoje >= ref;
   end if;
-  -- o juro do mes e o de REFERENCIA ini (0200); sem juros_ref, a competencia
+  -- o juro do mes e o de REFERENCIA ini (0201); sem juros_ref, a competencia
   select jsonb_build_object('id', l.id, 'valor', l.debito, 'situacao', l.situacao, 'origem', l.origem, 'vencimento', l.vencimento)
     into ger from fin_lancamento l
    where l.investidor_id = i.id and coalesce(l.juros_ref, l.competencia) = ini and l.categoria_id = jcat and l.situacao <> 'cancelado' and l.debito > 0
@@ -133,4 +133,4 @@ update fin_vale set lancamento_id = null
  where desconto and lancamento_id in (select id from fin_lancamento where situacao = 'cancelado' and extrato_id is null);
 
 notify pgrst, 'reload schema';
-insert into schema_migrations(arquivo) values ('0200_juros_no_mes_do_vencimento_vale_desconto.sql') on conflict do nothing;
+insert into schema_migrations(arquivo) values ('0201_juros_no_mes_do_vencimento_vale_desconto.sql') on conflict do nothing;
