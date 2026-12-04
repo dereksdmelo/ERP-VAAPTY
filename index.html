@@ -25658,8 +25658,11 @@ function ImportarFatura({ cartao, lido, cats, faturas, aoFechar, aoFeito }) {
   const [itens, setItens] = useState(() => (lido.itens || []).map((x, i) => ({ ...x, k: i, marcado: !x.ja_lancado,
     valorTxt: centavosBR(x.valor), categoria_id: x.categoria_id || "" })));
   const [erro, setErro] = useState(""); const [indo, setIndo] = useState(false);
+  // A competência (04/12/2026, o Derek): uma para todos, e cada item pode ter a sua. Vazia: o mês da data na fatura.
+  const [compTodos, setCompTodos] = useState("");
   const muda = (k, mud) => setItens((xs) => xs.map((x) => (x.k === k ? { ...x, ...mud } : x)));
   const marcados = itens.filter((x) => x.marcado);
+  const compDe = (x) => x.competencia || compTodos || "";
   const somaTudo = itens.reduce((t, x) => t + (x.estorno ? -1 : 1) * (numeroBR(x.valorTxt) || 0), 0);
   const somaMarcados = marcados.reduce((t, x) => t + (x.estorno ? -1 : 1) * (numeroBR(x.valorTxt) || 0), 0);
   const semCat = marcados.filter((x) => !x.categoria_id).length;
@@ -25673,7 +25676,7 @@ function ImportarFatura({ cartao, lido, cats, faturas, aoFechar, aoFeito }) {
     try {
       await fin("cartao", { acao: "importar_fatura" }, finJson("POST", { conta_id: cartao.id, ref, itens: marcados.map((x) => ({
         data: x.data, descricao: x.descricao, valor: numeroBR(x.valorTxt), estorno: x.estorno, parcela: x.parcela, parcelas: x.parcelas,
-        categoria_id: x.categoria_id || null, cartao: x.cartao })) }));
+        categoria_id: x.categoria_id || null, cartao: x.cartao, competencia: compDe(x) ? `${compDe(x)}-01` : undefined })) }));
       aoFeito(ref);
     } catch (e) { setErro(e.message); setIndo(false); }
   };
@@ -25699,11 +25702,17 @@ function ImportarFatura({ cartao, lido, cats, faturas, aoFechar, aoFeito }) {
           {!bate && <span className="rounded px-2 py-0.5 font-semibold" style={{ background: AMARELO.fundo, color: AMARELO.texto }}>
             os itens lidos somam {rs2(somaTudo)} e a fatura diz {rs2(lido.total_pdf)} — confira se faltou ou sobrou alguma linha</span>}
           {bate && lido.total_pdf != null && <span style={{ color: C.verde, fontWeight: 600 }}>os itens somam o total da fatura ✓</span>}
+          <span className="ml-auto flex items-center gap-1.5">
+            <span>Competência de todos</span>
+            <input type="month" className={sel} style={inputSty} value={compTodos} onChange={(e) => setCompTodos(e.target.value)}
+              title="Vazio: cada item fica no mês da data em que cai na fatura. Um item com competência própria não muda." />
+            {compTodos && <button onClick={() => setCompTodos("")} className="text-[12px]" style={{ color: C.mute }}>limpar</button>}
+          </span>
         </div>
         <div className="rolar mt-2 overflow-x-auto rounded-lg" style={{ border: `1px solid ${C.line}` }}>
-          <table className="w-full text-[12.5px]" style={{ borderCollapse: "collapse", minWidth: 780 }}>
-            <thead><tr>{["", "Data", "Item", "Parcela", "Categoria", "Valor"].map((h, i) => (
-              <th key={i} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em]" style={{ color: C.mute, textAlign: i === 5 ? "right" : "left", borderBottom: `1px solid ${C.line}` }}>{h}</th>))}</tr></thead>
+          <table className="w-full text-[12.5px]" style={{ borderCollapse: "collapse", minWidth: 900 }}>
+            <thead><tr>{["", "Data", "Item", "Parcela", "Categoria", "Competência", "Valor"].map((h, i) => (
+              <th key={i} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em]" style={{ color: C.mute, textAlign: i === 6 ? "right" : "left", borderBottom: `1px solid ${C.line}` }}>{h}</th>))}</tr></thead>
             <tbody>
               {itens.map((x) => (
                 <tr key={x.k} style={{ borderBottom: `1px solid ${C.line}`, opacity: x.marcado ? 1 : 0.5 }}>
@@ -25719,6 +25728,10 @@ function ImportarFatura({ cartao, lido, cats, faturas, aoFechar, aoFeito }) {
                     <select className={`${sel} max-w-[200px]`} style={{ ...inputSty, borderColor: x.categoria_id || !x.marcado ? C.line : C.laranja }} value={x.categoria_id} onChange={(e) => muda(x.k, { categoria_id: e.target.value })}>
                       <option value="">— categoria —</option>{(cats || []).map((c) => <option key={c.id} value={c.id}>{rotCat(c)}</option>)}
                     </select>
+                  </td>
+                  <td className="px-2 py-1">
+                    <input type="month" className={sel} style={{ ...inputSty, color: x.competencia ? C.ink : C.mute }} value={compDe(x)}
+                      onChange={(e) => muda(x.k, { competencia: e.target.value })} title="Vazio: o mês em que o item cai na fatura" />
                   </td>
                   <td className="px-2 py-1 text-right">
                     <input inputMode="decimal" value={x.valorTxt} onChange={(e) => muda(x.k, { valorTxt: e.target.value })} className="w-24 rounded border px-1.5 py-0.5 text-right outline-none"

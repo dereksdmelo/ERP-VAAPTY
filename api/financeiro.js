@@ -4191,7 +4191,7 @@ async function cartao(req, res, tok) {
       data: dataISO(x.data), descricao: texto(x.descricao), valor: Math.round(Math.abs(decimal(x.valor) || 0) * 100) / 100,
       estorno: x.estorno === true, parcela: Number(x.parcela) > 0 ? Math.trunc(Number(x.parcela)) : null,
       parcelas: Number(x.parcelas) > 1 ? Math.trunc(Number(x.parcelas)) : null, categoria_id: idOuNulo(x.categoria_id),
-      cartao: String(x.cartao || "").replace(/\D/g, "").slice(-4) || null,
+      cartao: String(x.cartao || "").replace(/\D/g, "").slice(-4) || null, competencia: competenciaDe(x.competencia),
     })).filter((x) => x.valor > 0 && x.descricao);
     if (!itens.length) return res.status(400).json({ erro: "Nenhum item para lançar." });
     const novos = itens.map((x) => {
@@ -4203,7 +4203,8 @@ async function cartao(req, res, tok) {
       const obs = [x.parcelas ? `parcela ${x.parcela || "?"}/${x.parcelas}${x.data ? ` · compra em ${x.data.split("-").reverse().join("/")}` : ""}` : null,
         x.cartao ? `cartão ${x.cartao}` : null, "lido do PDF da fatura"].filter(Boolean).join(" · ");
       return {
-        conta_id: contaId, data: dia, competencia: competenciaDe(dia), categoria_id: x.categoria_id,
+        // A competência escolhida na tela (para o item ou para todos); sem escolha, o mês da data na fatura.
+        conta_id: contaId, data: dia, competencia: x.competencia || competenciaDe(dia), categoria_id: x.categoria_id,
         descricao: x.parcelas ? `${x.descricao} (${x.parcela || "?"}/${x.parcelas})` : x.descricao,
         debito: x.estorno ? 0 : x.valor, credito: x.estorno ? x.valor : 0, situacao: "efetivado", conciliado: true, origem: "cartao",
         observacao: obs, parcela: x.parcelas ? x.parcela : null, parcelas: x.parcelas || null,
