@@ -587,6 +587,28 @@ module.exports = async function handler(req, res) {
     try { return await preVendas(req, res, tok, de, ate); }
     catch (e) { return res.status(e.status || 502).json({ erro: e.message || "Falhou." }); }
   }
+  /* O DIÁRIO DA PRÉ-VENDA (0198, 04/12/2026): uma linha por dia — leads, agendamentos, comparecimentos,
+   * fechamentos, tempo de resposta e recuperações. A conta é `pv_diario()` no banco, porque o tempo de
+   * resposta lê as mensagens do mês inteiro; aqui só passa adiante. */
+  if (String(req.query.recurso || "") === "diario") {
+    try {
+      const r = await fetch(`${URL_BASE}/rest/v1/rpc/pv_diario`, {
+        method: "POST",
+        headers: { apikey: ANON, Authorization: tok, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_de: de, p_ate: ate }),
+      });
+      const corpo = await r.text();
+      if (!r.ok) {
+        if (r.status === 401) return res.status(401).json({ erro: "Sessão expirada. Entre de novo." });
+        if (/sem permissao/.test(corpo)) return res.status(403).json({ erro: "O diário é da equipe da pré-venda e da gestão." });
+        if (/periodo invalido/.test(corpo)) return res.status(400).json({ erro: "Escolha um período de até dois meses." });
+        if (/pv_diario/.test(corpo) && r.status === 404) return res.status(503).json({ erro: "Falta rodar a migração 0198 no banco." });
+        return res.status(502).json({ erro: "Não consegui ler o diário agora." });
+      }
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(200).json(JSON.parse(corpo || "{}"));
+    } catch (e) { return res.status(502).json({ erro: "Não consegui ler o diário agora." }); }
+  }
 
   const campos = "origem,status,data,valor_fechado,negociador_nome,veiculo(fipe_valor),proposta(id)";
   const url = `${URL_BASE}/rest/v1/atendimento?select=${campos}` +

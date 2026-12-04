@@ -1168,6 +1168,12 @@ async function waVirarLead(id, dados) {
   if (!r.ok) throw new Error(d.erro || "Não consegui criar o lead.");
   return d;
 }
+async function diarioPreVenda(de, ate) {
+  const r = await fetchAut(`/api/funil?recurso=diario&de=${de}&ate=${ate}`);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || "Não consegui carregar o diário.");
+  return d;
+}
 async function preVendasPorCanal(de, ate) {
   const r = await fetchAut(`/api/funil?recurso=prevendas&de=${de}&ate=${ate}`);
   const d = await r.json().catch(() => ({}));
@@ -11417,6 +11423,239 @@ function BarraFunil({ c }) {
   );
 }
 
+/**
+ * O DIÁRIO DA PRÉ-VENDA (0198, 04/12/2026). O Derek: "um controle diario, de quantos leads vem, quantos
+ * agendamentos sao feitos, quantos comparecimentos e quantos fechamentos. também o tempo que leva pra
+ * responder e outras medidas importantes… recuperacoes de leads… recuperacoes de atendimentos" — "algo
+ * parecido com o DIARIO de vendas na Camisetas Já".
+ *
+ * O desenho é o de lá: em cima HOJE contra a média dos dias de loja do mês (seg–sáb, sem hoje, que ainda está
+ * correndo), embaixo uma linha por dia, a mais nova em cima, e a linha do mês. A conta é `pv_diario()` (0198).
+ *
+ * Como cada número é contado — e o rodapé da tela repete isto em português de loja:
+ *  - Leads: lead criado no dia (o WhatsApp cria sozinho; os de telefone e balcão entram à mão). Conversas: conversa
+ *    nova nos números comerciais.
+ *  - 1ª resposta: da primeira mensagem do cliente até a primeira da loja (IA ou pessoa) nas conversas novas do dia.
+ *  - Agendou: horário marcado NO dia (vale a última marcação do lead). Marcados: horários PARA o dia, inclusive de
+ *    quem faltou. Vieram: lead que compareceu, no dia do atendimento. Fecharam: desses, o atendimento fechado.
+ *  - Recuperação de leads: leads designados (Recuperar leads) trabalhados no dia — vale o último toque.
+ *    Recuperação de atendimentos: contatos feitos pela tela Recuperação (linha "recuperação" no Meu dia).
+ */
+function TelaDiarioPreVenda({ comp }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState("");
+  const hoje = hojeEmSP();
+  const c = comp || competenciaDe(hoje);
+  const faixa = faixaDoMes(c);
+  // O mês corrente para em hoje: dia que não chegou é uma fileira de zeros que só empurra o que importa para baixo.
+  const ate = faixa.ate > hoje ? hoje : faixa.ate;
+  const de = faixa.de;
+
+  useEffect(() => {
+    let vivo = true;
+    const ler = () => diarioPreVenda(de, ate).then((x) => { if (vivo) { setD(x); setErro(""); } })
+      .catch((e) => { if (vivo) setErro(e.message); });
+    setD(null); setErro("");
+    if (de > ate) return () => { vivo = false; };
+    ler();
+    // Hoje anda: relê de 2 em 2 minutos com a aba à vista.
+    const t = setInterval(() => { if (document.visibilityState === "visible" && ate === hojeEmSP()) ler(); }, 120000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [de, ate]);
+
+  if (de > ate) return <p className="text-[14px]" style={{ color: C.mute }}>Este mês ainda não começou.</p>;
+  if (erro) return <p className="text-[14px]" style={{ color: C.laranja }}>{erro}</p>;
+  if (!d) return <p className="text-[14px]" style={{ color: C.mute }}>contando o dia a dia…</p>;
+
+  const dias = d.dias || [];
+  const NOME = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  const semana = (x) => new Date(x.dia + "T12:00:00").getDay();
+  const hojeK = d.hoje || hoje;
+  const H = dias.find((x) => x.dia === hojeK) || null;
+  const base = dias.filter((x) => semana(x) !== 0 && x.dia !== hojeK);
+  const med = (f) => {
+    const v = base.map(f).filter((n) => n !== null && n !== undefined && !isNaN(n));
+    return v.length ? v.reduce((a, b) => a + Number(b), 0) / v.length : null;
+  };
+  const soma = (f) => dias.reduce((a, x) => a + (Number(f(x)) || 0), 0);
+  const pc = (n, t) => (t ? Math.round((n / t) * 100) + "%" : "—");
+  const mn = (m) => {
+    if (m === null || m === undefined) return "—";
+    const v = Number(m);
+    if (v < 1) return Math.max(1, Math.round(v * 60)) + " s";
+    if (v < 60) return Math.round(v) + " min";
+    const h = Math.floor(v / 60), r = Math.round(v % 60);
+    return h + "h" + (r ? String(r).padStart(2, "0") : "");
+  };
+  const um = (n) => (n === null ? "—" : n.toFixed(1).replace(".", ",").replace(",0", ""));
+
+  const Cartao = ({ rot, val, sub, bom }) => (
+    <div className="min-w-[150px] flex-1 rounded-xl p-3" style={{ background: C.paper, border: `1px solid ${C.line}` }}>
+      <div className="text-[11px] font-bold uppercase tracking-wide" style={{ color: C.mute }}>{rot}</div>
+      <div className="mt-0.5 text-[22px] font-extrabold"
+        style={{ color: bom === null || bom === undefined ? C.ink : bom ? C.verde : C.laranja }}>{val}</div>
+      <div className="text-[11.5px]" style={{ color: C.mute }}>{sub}</div>
+    </div>
+  );
+  const cmp = (v, m, maior) => (v === null || v === undefined || m === null ? null : maior ? v >= m * 0.95 : v <= m * 1.05);
+
+  const mL = med((x) => x.leads), mA = med((x) => x.agendou), mV = med((x) => x.vieram), mF = med((x) => x.fecharam);
+  const mR = med((x) => x.resposta && x.resposta.mediana);
+
+  // As colunas, em grupos — a ordem é a da corrente: chega, responde, marca, vem, fecha; e o que se faz para recuperar.
+  const G = [
+    { g: "Entrada", cor: "#EEF4FB", cols: [
+      ["Leads", "leads criados no dia", (x) => x.leads, true],
+      ["Conversas", "conversas novas nos números comerciais", (x) => x.conversas],
+      ["Msgs", "mensagens recebidas de clientes", (x) => x.mensagens],
+    ] },
+    { g: "Resposta", cor: "#F3EEF9", cols: [
+      ["1ª resp.", "mediana do tempo até a primeira resposta (IA ou pessoa) nas conversas novas", (x) => mn(x.resposta.mediana), false, (x) => {
+        const m = x.resposta.mediana; return m === null || m === undefined ? null : m <= 5 ? C.verde : m > 60 ? C.laranja : null; }],
+      ["Pessoa", "mediana só das respondidas por gente da equipe", (x) => mn(x.resposta.mediana_pessoa)],
+      ["≤ 5 min", "% das conversas novas respondidas em até 5 minutos", (x) => (x.resposta.ate5 === null || x.resposta.ate5 === undefined ? "—" : x.resposta.ate5 + "%")],
+      ["Sem resp.", "conversas novas que ninguém respondeu", (x) => x.resposta.sem_resposta, false, (x) => (x.resposta.sem_resposta ? C.laranja : null)],
+      ["Pela IA", "primeiras respostas dadas pela IA", (x) => x.resposta.por_ia],
+    ] },
+    { g: "Agenda", cor: "#EEF8F3", cols: [
+      ["Agendou", "horários marcados no dia (entre parênteses, pela IA)", (x) => x.agendou + (x.agendou_ia ? ` (${x.agendou_ia})` : ""), true],
+      ["Remarcou", "remarcações feitas no dia", (x) => x.remarcou],
+      ["Confirmou", "agendamentos confirmados no dia", (x) => x.confirmou],
+    ] },
+    { g: "Visitas", cor: "#FFF7EC", cols: [
+      ["Marcados", "horários marcados PARA o dia, inclusive de quem faltou", (x) => x.marcados],
+      ["Vieram", "leads da pré-venda que vieram à loja no dia", (x) => x.vieram, true],
+      ["Faltaram", "horários do dia em que o cliente não veio", (x) => x.faltaram, false, (x) => (x.faltaram ? C.laranja : null)],
+      ["Comparec.", "vieram ÷ marcados", (x) => pc(x.vieram, x.marcados)],
+    ] },
+    { g: "Fechamento", cor: "#EEF8F3", cols: [
+      ["Fecharam", "dos que vieram pela pré-venda, quantos fecharam", (x) => x.fecharam, true, (x) => (x.fecharam ? C.verde : null)],
+      ["Conv.", "fecharam ÷ vieram", (x) => pc(x.fecharam, x.vieram)],
+      ["Loja", "todos os atendimentos do dia · fechados (inclui fluxo e recuperação)", (x) => `${x.loja_atendimentos} · ${x.loja_fechados}`],
+      ["Fluxo", "clientes de fluxo (não vieram pela pré-venda)", (x) => x.fluxo],
+    ] },
+    { g: "Recuperação", cor: "#F3EEF9", cols: [
+      ["Leads", "leads da Recuperar leads trabalhados no dia", (x) => x.recuperacao_leads],
+      ["Agend.", "agendados pela recuperação de leads", (x) => x.agendou_recuperacao],
+      ["Atend.", "contatos de recuperação de atendimentos (tela Recuperação)", (x) => x.recuperacao_atendimentos],
+      ["Voltaram", "clientes de atendimento antigo que voltaram à loja", (x) => x.voltaram],
+    ] },
+    { g: "Ações", cor: "#F4F2F7", cols: [
+      ["Ligações", "leads com ligação registrada no dia", (x) => x.ligacoes],
+      ["Follow-up", "insistências da IA em quem parou de responder", (x) => x.followups],
+      ["Lembretes", "lembretes de agendamento mandados pela IA", (x) => x.lembretes],
+      ["Retomadas", "mensagens da IA a quem não veio", (x) => x.retomadas],
+    ] },
+  ];
+
+  // A linha do mês: soma do que se soma; tempo e porcentagem do mês saem da soma, não da média dos dias.
+  const T = {
+    leads: soma((x) => x.leads), conversas: soma((x) => x.conversas), mensagens: soma((x) => x.mensagens),
+    agendou: soma((x) => x.agendou), agendou_ia: soma((x) => x.agendou_ia), remarcou: soma((x) => x.remarcou),
+    confirmou: soma((x) => x.confirmou), marcados: soma((x) => x.marcados), vieram: soma((x) => x.vieram),
+    faltaram: soma((x) => x.faltaram), fecharam: soma((x) => x.fecharam), loja_atendimentos: soma((x) => x.loja_atendimentos),
+    loja_fechados: soma((x) => x.loja_fechados), fluxo: soma((x) => x.fluxo), recuperacao_leads: soma((x) => x.recuperacao_leads),
+    agendou_recuperacao: soma((x) => x.agendou_recuperacao), recuperacao_atendimentos: soma((x) => x.recuperacao_atendimentos),
+    voltaram: soma((x) => x.voltaram), ligacoes: soma((x) => x.ligacoes), followups: soma((x) => x.followups),
+    lembretes: soma((x) => x.lembretes), retomadas: soma((x) => x.retomadas),
+    resposta: { mediana: null, mediana_pessoa: null, ate5: null,
+      sem_resposta: soma((x) => x.resposta.sem_resposta), por_ia: soma((x) => x.resposta.por_ia) },
+  };
+  const clientes = soma((x) => x.resposta.clientes);
+  const pondera = (f) => {
+    let s = 0, n = 0;
+    dias.forEach((x) => { const v = f(x), k = x.resposta.clientes - x.resposta.sem_resposta; if (v !== null && v !== undefined && k > 0) { s += Number(v) * k; n += k; } });
+    return n ? s / n : null;
+  };
+  T.resposta.ate5 = clientes ? Math.round(soma((x) => (x.resposta.ate5 || 0) * x.resposta.clientes / 100) / clientes * 100) : null;
+  const mediaResp = pondera((x) => x.resposta.mediana);
+
+  const ehHoje = ate === hojeK && H;
+  return (
+    <div>
+      {ehHoje && (
+        <div>
+          <div className="mb-2 text-[12px] font-bold uppercase tracking-wide" style={{ color: C.mute }}>
+            Hoje · {NOME[semana(H)]} {hojeK.slice(8, 10)}/{hojeK.slice(5, 7)}{" "}
+            <span className="font-normal normal-case">— comparado com a média dos dias de loja do mês</span>
+          </div>
+          <div className="mb-5 flex flex-wrap gap-2.5">
+            <Cartao rot="Leads" val={H.leads} sub={`média ${um(mL)} por dia · ${H.conversas} conversas novas`} bom={cmp(H.leads, mL, true)} />
+            <Cartao rot="Agendou" val={H.agendou} sub={`média ${um(mA)}${H.agendou_ia ? ` · ${H.agendou_ia} pela IA` : ""}`} bom={cmp(H.agendou, mA, true)} />
+            <Cartao rot="Vieram" val={`${H.vieram} de ${H.marcados}`} sub={`média ${um(mV)} · ${H.faltaram} faltaram até agora`} bom={cmp(H.vieram, mV, true)} />
+            <Cartao rot="Fecharam" val={H.fecharam} sub={`média ${um(mF)} · ${H.loja_fechados} na loja toda`} bom={cmp(H.fecharam, mF, true)} />
+            <Cartao rot="1ª resposta" val={mn(H.resposta.mediana)}
+              sub={`média ${mn(mR)}${H.resposta.ate5 !== null && H.resposta.ate5 !== undefined ? ` · ${H.resposta.ate5}% em até 5 min` : ""}`}
+              bom={cmp(H.resposta.mediana, mR, false)} />
+            <Cartao rot="Esperando agora" val={d.esperando_agora || 0} sub="escreveram e ninguém respondeu" bom={(d.esperando_agora || 0) <= 3} />
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-xl p-3 sm:p-4" style={{ background: C.paper, border: `1px solid ${C.line}` }}>
+        <div className="mb-2 text-[14px] font-bold" style={{ color: C.ink }}>Dia a dia · {rotuloMes(c)}</div>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-[12.5px]" style={{ color: C.ink }}>
+            <thead>
+              <tr>
+                <th rowSpan={2} className="sticky left-0 px-2 py-1 text-left" style={{ background: C.paper }}>Dia</th>
+                {G.map((g) => (
+                  <th key={g.g} colSpan={g.cols.length} className="px-2 py-1 text-center text-[11px] uppercase tracking-wide"
+                    style={{ background: g.cor, color: C.mute, borderLeft: `2px solid ${C.paper}` }}>{g.g}</th>
+                ))}
+              </tr>
+              <tr>
+                {G.map((g) => g.cols.map(([r, tit], i) => (
+                  <th key={g.g + r} title={tit} className="cursor-help whitespace-nowrap px-2 py-1 text-center font-semibold"
+                    style={{ background: g.cor, borderLeft: i === 0 ? `2px solid ${C.paper}` : undefined }}>{r}</th>
+                )))}
+              </tr>
+            </thead>
+            <tbody>
+              {dias.slice().reverse().map((x) => {
+                const w = semana(x), dom = w === 0;
+                return (
+                  <tr key={x.dia} style={{ background: x.dia === hojeK ? C.roxoFraco : undefined, color: dom ? C.mute : undefined,
+                    borderTop: `1px solid ${C.line}` }}>
+                    <td className="sticky left-0 whitespace-nowrap px-2 py-1.5" style={{ background: x.dia === hojeK ? C.roxoFraco : C.paper }}>
+                      <b>{x.dia.slice(8, 10)}/{x.dia.slice(5, 7)}</b> {NOME[w]}
+                    </td>
+                    {G.map((g) => g.cols.map(([r, , f, forte, cor], i) => (
+                      <td key={g.g + r} className="whitespace-nowrap px-2 py-1.5 text-center"
+                        style={{ fontWeight: forte ? 700 : 400, color: (cor && cor(x)) || undefined,
+                          borderLeft: i === 0 ? `2px solid ${C.line}` : undefined }}>{f(x)}</td>
+                    )))}
+                  </tr>
+                );
+              })}
+              <tr style={{ borderTop: `2px solid ${C.roxo}`, fontWeight: 700 }}>
+                <td className="sticky left-0 px-2 py-1.5" style={{ background: C.paper }}>Mês</td>
+                {G.map((g) => g.cols.map(([r, , f], i) => {
+                  let v;
+                  if (g.g === "Resposta" && r === "1ª resp.") v = mn(mediaResp);
+                  else if (g.g === "Resposta" && r === "Pessoa") v = mn(pondera((x) => x.resposta.mediana_pessoa));
+                  else v = f(T);
+                  return <td key={g.g + r} className="whitespace-nowrap px-2 py-1.5 text-center"
+                    style={{ borderLeft: i === 0 ? `2px solid ${C.line}` : undefined }}>{v}</td>;
+                }))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-[11.5px] leading-relaxed" style={{ color: C.mute }}>
+          Passe o dedo ou o mouse no nome da coluna para ver como ela é contada. <b>Leads</b>: criados no dia.{" "}
+          <b>1ª resposta</b>: da primeira mensagem do cliente até a primeira da loja, nas conversas novas do dia (a IA conta;
+          “Pessoa” é só a da equipe). <b>Agendou</b>: horário marcado no dia — vale a última marcação de cada lead.{" "}
+          <b>Marcados</b>: horários para o dia, inclusive de quem faltou. <b>Vieram</b> e <b>Fecharam</b>: leads que
+          compareceram, no dia do atendimento. <b>Recuperação · Leads</b>: designados em Recuperar leads trabalhados no dia
+          (vale o último toque); <b>Atend.</b>: contatos feitos pela tela Recuperação. No mês, os tempos são a média dos dias
+          ponderada pelas conversas respondidas. Domingo em cinza; hoje em destaque e ainda correndo.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function TelaCanaisPreVenda({ comp }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState("");
@@ -19106,7 +19345,7 @@ function TelaAcoes({ equipe, aoVerConversa }) {
 
 const TITULO_PV = {
   acoes: "Ações", funil: "Leads", agenda: "Agendamentos",
-  perdidos: "Perdidos", canais: "Canais", excluidos: "Excluídos",
+  perdidos: "Perdidos", canais: "Canais", excluidos: "Excluídos", diario: "Diário",
 };
 
 function TelaPreVendas({ perfil, aoAbrirAtendimento, aoVerConversa, mes, comp, aba }) {
@@ -19119,7 +19358,7 @@ function TelaPreVendas({ perfil, aoAbrirAtendimento, aoVerConversa, mes, comp, a
           na trilha; repetir o nome aqui gastaria a linha que diz onde
           a pessoa está. */}
       <Cabecalho titulo={TITULO_PV[aba] || "Pré-vendas"} sub="Do telefone tocando ao cliente sentado na mesa."
-        mes={aba === "canais" || (aba === "funil" && vista === "quadro")
+        mes={aba === "canais" || aba === "diario" || (aba === "funil" && vista === "quadro")
           ? { ...mes, todos: true } : null} />
 
       {aba === "funil" && (
@@ -19144,6 +19383,7 @@ function TelaPreVendas({ perfil, aoAbrirAtendimento, aoVerConversa, mes, comp, a
       {aba === "agenda" && <Agendamentos perfil={perfil} equipe={equipe} aoAbrirAtendimento={aoAbrirAtendimento} aoVerConversa={aoVerConversa} />}
       {aba === "perdidos" && <LeadsPerdidos perfil={perfil} aoVerConversa={aoVerConversa} />}
       {aba === "canais" && <TelaCanaisPreVenda comp={comp} />}
+      {aba === "diario" && <TelaDiarioPreVenda comp={comp} />}
       {aba === "excluidos" && <LeadsExcluidos />}
       {aba === "acoes" && <TelaAcoes equipe={equipe} aoVerConversa={aoVerConversa} />}
     </div>
@@ -33261,6 +33501,8 @@ function destinosPara(perfil) {
     { id: "prevendas", rot: "Leads", curto: "Leads", area: "prevendas", aba: "funil", icone: "leads", principal: true },
     { id: "pv_agenda", rot: "Agendamentos", curto: "Agenda", area: "prevendas", aba: "agenda", icone: "meudia" },
     { id: "conversas", rot: "Conversas", curto: "Conversas", area: "prevendas", principal: true },
+    // O diário (0198, 04/12/2026): uma linha por dia, hoje contra a média — o "Diário" da Camisetas Já.
+    { id: "pv_diario", rot: "Diário", curto: "Diário", area: "prevendas", aba: "diario", icone: "painel" },
     { id: "pv_canais", rot: "Canais", curto: "Canais", area: "prevendas", aba: "canais", icone: "painel" },
     { id: "pv_perdidos", rot: "Perdidos", curto: "Perdidos", area: "prevendas", aba: "perdidos", icone: "leads" },
     { id: "pv_excluidos", rot: "Excluídos", curto: "Excluídos", area: "prevendas", aba: "excluidos", icone: "leads" },
@@ -38137,7 +38379,7 @@ const DESTINO_FIN = Object.fromEntries(Object.entries(ABA_FIN).map(([d, a]) => [
 // precisam concordar, e dois mapas divergem no primeiro acréscimo.
 const ABA_PV = {
   pv_acoes: "acoes", prevendas: "funil", pv_agenda: "agenda",
-  pv_canais: "canais", pv_perdidos: "perdidos", pv_excluidos: "excluidos",
+  pv_canais: "canais", pv_perdidos: "perdidos", pv_excluidos: "excluidos", pv_diario: "diario",
 };
 
 /* A REDE DE PROTEÇÃO (28/10/2026). O Derek: *"de vez em quando acontece
