@@ -27549,7 +27549,7 @@ function FinFolha({ comp }) {
             </select>
             <input type="date" className="rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} value={novoVale.data} onChange={(e) => setNovoVale({ ...novoVale, data: e.target.value })} />
             <input className="w-28 rounded-lg border px-2 py-1.5 text-right text-[13px] outline-none" style={{ ...inputSty, fontFamily: F.mono }} inputMode="decimal" placeholder="Valor" value={novoVale.valor} onChange={(e) => setNovoVale({ ...novoVale, valor: e.target.value })} />
-            {/* DESCONTO (0200): falta, cobrança — não sai dinheiro, não vira título a pagar; só abate do que a pessoa recebe. */}
+            {/* DESCONTO (0201): falta, cobrança — não sai dinheiro, não vira título a pagar; só abate do que a pessoa recebe. */}
             <select className="rounded-lg border px-2 py-1.5 text-[13px] outline-none" style={inputSty} value={novoVale.desconto ? "desconto" : "adiantamento"}
               onChange={(e) => setNovoVale({ ...novoVale, desconto: e.target.value === "desconto" })}
               title="Adiantamento: dinheiro que sai antes do pagamento (vira título a pagar). Desconto: falta ou cobrança — só abate da folha.">

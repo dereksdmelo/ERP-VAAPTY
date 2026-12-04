@@ -1162,7 +1162,7 @@ async function projecaoDoMes(tok, comp, d, folhaPronta) {
      * bonificação"). A prevista é a da aba Folha: a linha salva manda;
      * sem ela, o combinado NO RITMO do mês; sem combinado, o salário
      * base. Cada parte desconta o que já entrou na categoria dela. */
-    /* O DESCONTO (falta, cobrança — o vale `desconto`, 0200) reduz a folha prevista: a pessoa recebe
+    /* O DESCONTO (falta, cobrança — o vale `desconto`, 0201) reduz a folha prevista: a pessoa recebe
      * menos. Sai do salário primeiro, depois da comissão. O adiantamento (o vale que sai do caixa) não
      * reduz nada: ele é parte do pagamento e abate o que falta lançar, abaixo. */
     const pessoasFolha = [];
@@ -1789,7 +1789,7 @@ async function anexarTitulos(tok, lista) {
 async function ligarLinhaAoTitulo(tok, l, t) {
   const mud = { conciliado: true, revisar: false };
   if (t.competencia) mud.competencia = t.competencia;
-  // O mês em que o juro rendeu (0200): sem ele, a linha que paga o juro de novembro (competência dezembro)
+  // O mês em que o juro rendeu (0201): sem ele, a linha que paga o juro de novembro (competência dezembro)
   // passaria pelo juro de dezembro, e o de dezembro não seria gerado.
   if (t.juros_ref) mud.juros_ref = t.juros_ref;
   if (t.conta_fixa_id) mud.conta_fixa_id = t.conta_fixa_id;
